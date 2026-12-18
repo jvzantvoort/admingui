@@ -37,7 +37,7 @@ const (
 )
 
 var (
-	idRE      = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+	idRE      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`) // as project names
 	stageIDRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 )
 
@@ -124,7 +124,7 @@ func Load(p *project.Project, id string) (*Task, error) {
 		return &Error{Task: id, File: file, Field: field, Msg: fmt.Sprintf(format, args...)}
 	}
 	if !ValidID(id) {
-		return nil, fail("", "invalid task directory name %q: use lower-case letters, digits, '.', '_' and '-'", id)
+		return nil, fail("", "invalid task directory name %q: use letters, digits, '.', '_' and '-', starting with a letter or digit", id)
 	}
 
 	v := viper.New()

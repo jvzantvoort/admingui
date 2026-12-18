@@ -208,7 +208,8 @@ launcher re-asserts the settings value after sourcing.
 ## 5. Task definition
 
 A task is a directory `PROJDIR/tasks/<task>/` containing `task.yaml`. The directory name is
-the task ID (`[a-z0-9][a-z0-9._-]*`).
+the task ID (`[A-Za-z0-9][A-Za-z0-9._-]*`, the same rule as for project names). IDs are
+case-sensitive, like the directory names: `Backup` and `backup` are two tasks.
 
 ```yaml
 name: Monthly invoice report
@@ -830,3 +831,5 @@ dependency less. Logs are tailed by byte offset, so each poll reads only new dat
    directories; the launcher sources it before every task (§4.2, §7.2).
 8. **Leftover background processes:** stopped when the task ends (§7.4), with SIGTERM,
    then SIGKILL after the grace period. Decided 2026-12-18.
+9. **Task IDs:** upper case is allowed, `[A-Za-z0-9][A-Za-z0-9._-]*` as for project
+   names; IDs are case-sensitive (§5). Decided 2026-12-18.

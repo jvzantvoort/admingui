@@ -10,7 +10,7 @@ project: `admingui init-example` installs it as the project `hello`.
 ## 1. Where a task lives
 
 ```
-<PROJDIR>/tasks/<task>/          the task ID is the directory name: [a-z0-9][a-z0-9._-]*
+<PROJDIR>/tasks/<task>/          the task ID is the directory name: [A-Za-z0-9][A-Za-z0-9._-]*
 ├── task.yaml                    the definition (admingui schema task)
 ├── status.schema                optional: JSON Schema for this task's status.json
 └── run.sh …                     anything else the task needs

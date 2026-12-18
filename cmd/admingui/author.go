@@ -25,7 +25,7 @@ func initTaskCmd(args []string) error {
 	}
 	id := fs.Arg(1)
 	if !task.ValidID(id) {
-		return fmt.Errorf("invalid task ID %q: use lower-case letters, digits, '.', '_' and '-', starting with a letter or digit", id)
+		return fmt.Errorf("invalid task ID %q: use letters, digits, '.', '_' and '-', starting with a letter or digit", id)
 	}
 	p, err := loadProject(fs.Arg(0))
 	if err != nil {

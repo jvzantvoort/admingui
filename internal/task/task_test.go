@@ -209,11 +209,37 @@ func TestStatusSchemaMustBeJSON(t *testing.T) {
 	}
 }
 
+func TestValidID(t *testing.T) {
+	for id, want := range map[string]bool{
+		"report": true, "Report": true, "NightlyBackup": true, "DB_backup.v2": true, "9-to-5": true, "ABC": true,
+		"": false, "Bad Name": false, "-x": false, ".hidden": false, "_x": false, "a/b": false, "café": false, "a:b": false,
+	} {
+		if got := ValidID(id); got != want {
+			t.Errorf("ValidID(%q) = %v", id, got)
+		}
+	}
+}
+
 func TestInvalidID(t *testing.T) {
 	p := newProject(t)
 	writeTask(t, p, "Bad Name", "command: x\n")
 	if _, err := Load(p, "Bad Name"); err == nil || !strings.Contains(err.Error(), "invalid task directory name") {
 		t.Errorf("got %v", err)
+	}
+}
+
+func TestUpperCaseID(t *testing.T) {
+	p := newProject(t)
+	writeTask(t, p, "NightlyBackup", "command: x\n")
+	writeTask(t, p, "nightlybackup", "command: y\n")
+	tk, err := Load(p, "NightlyBackup")
+	if err != nil || tk.ID != "NightlyBackup" || tk.Name != "NightlyBackup" {
+		t.Fatalf("got %+v, %v", tk, err)
+	}
+	// IDs are case-sensitive, like the directory names.
+	tasks, errs := LoadAll(p)
+	if len(errs) != 0 || len(tasks) != 2 {
+		t.Errorf("LoadAll: %d tasks, %v", len(tasks), errs)
 	}
 }
 
