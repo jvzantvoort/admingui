@@ -61,7 +61,8 @@ silent or ambiguous are marked **Decision** and can be revisited.
         ├── run.json                 # run metadata, written by admingui (§7.4)
         ├── logging.jsonl            # structured log, written by the task (§8)
         ├── console.jsonl            # captured stdout/stderr, written by admingui (§8.4)
-        └── status.json              # stage status, written by the task (§9)
+        ├── status.json              # stage status, written by the task (§9)
+        └── supervisor.log           # the supervisor's own errors, if any
 
 ~/Downloads/<project>/               # default PROJ_ARTIFACT_DIR
 └── <task>/<YYYYmmdd-HHMMSS>-<short-uuid>/   # per-run artifact dir (§7.3)
@@ -310,7 +311,8 @@ supervisor:
 Why: runs survive a GUI crash or restart, and the GUI only *observes files*. That keeps it
 simple and gives a CLI for free: `admingui run <project> <task> -p KEY=VAL`. On startup the
 GUI checks `RUNNING` runs; if the supervisor pid is gone (checked through `/proc/<pid>` and the
-process start time), the run is marked `LOST`.
+process start time), the run is marked `LOST`. So is a run that stays QUEUED for a minute
+without a supervisor recording itself.
 
 ### 7.2 Launcher and task environment
 
@@ -385,23 +387,47 @@ QUEUED ──► RUNNING ──► SUCCESS     (exit 0)
                   └──► LOST        (supervisor disappeared)
 ```
 
-`run.json`:
+`run.json` (schema: `run.schema.json`):
 
 ```json
 {
   "schema_version": 1,
-  "run_id": "0193f2a8-5c1e-7b3a-9f00-2d1e8a7c4b10",
+  "run_id": "01a289f0-dfae-74df-ab39-385d9a3007cf",
   "project": "billing",
   "task": "invoice-report",
   "state": "SUCCESS",
   "exit_code": 0,
-  "pid": 41213,
-  "started_at": "2026-12-18T14:02:11.123Z",
-  "ended_at": "2026-12-18T14:03:40.881Z",
-  "parameters": { "REPORT_MONTH": "2026-11", "ENVIRONMENT": "test" },
-  "artifact_dir": "/home/u/Downloads/billing/invoice-report/20261218-140211-0193f2a8"
+  "created_at": "2026-12-18T16:16:34.120Z",
+  "started_at": "2026-12-18T16:16:34.131Z",
+  "ended_at": "2026-12-18T16:16:34.136Z",
+  "parameters": { "REPORT_MONTH": "2026-11", "API_TOKEN": "(redacted)" },
+  "artifact_dir": "/home/u/Reports/billing/invoice-report/20261218-171634-01a289f0",
+  "shell": "/bin/bash",
+  "command": "./run.sh \"$REPORT_MONTH\"",
+  "workdir": "/home/u/work/billing/admingui/tasks/invoice-report",
+  "timeout_ms": 1800000,
+  "grace_ms": 10000,
+  "supervisor": { "pid": 41213, "start_ticks": 9312774 },
+  "task_pgid": 41215
 }
 ```
+
+**Writers:** `Start` writes the QUEUED version, then the supervisor alone writes it
+(RUNNING, final state). The only exception is an observer marking a run LOST once its
+supervisor is gone. Every write is atomic (temporary file, then rename).
+
+**Secrets:** the task environment, secrets included, travels only through the
+supervisor's process environment, which only the same user can read. It is never written
+to disk.
+
+**Exit codes:** `exit_code` is the shell-style status, with 128+signal for a task that
+was killed. 125 means the launcher could not prepare the task (for example, an unreadable
+environment file). `admingui run --wait` exits with the task's status, or 130 for a
+cancelled run.
+
+**Leftover output:** after the task's main process exits, the supervisor reads its output
+for 2 more seconds. Background processes that still hold stdout/stderr open after that
+are noted in `console.jsonl`. They are not killed.
 
 The overall run state comes from the **exit code**. If the task exits 0 but `status.json`
 has a `FAILED` stage, the run is shown as SUCCESS with a warning badge.
@@ -468,7 +494,8 @@ never hand-craft JSON.
 ### 8.4 Console capture
 
 stdout/stderr are captured by the supervisor into `console.jsonl` as
-`{"time":…, "stream":"stdout|stderr", "body":…}`. stderr is shown as WARN unless the line
+`{"time":…, "stream":"stdout|stderr|admingui", "body":…}`. The `admingui` stream carries the
+supervisor's own notes, such as timeouts, cancel requests and kills. stderr is shown as WARN unless the line
 parses as a log record. Keeping it in a separate file avoids interleaved writes with the
 task's own `logging.jsonl`. The logging tab merges both streams by time, with a toggle to
 hide console output.
@@ -577,7 +604,7 @@ scaffolds a task dir from the example.
 
 ```
 cmd/admingui/            main: GUI (default) and subcommands
-                         run | supervise | reindex | validate | schema | init-task
+                         run | cancel | supervise | reindex | validate | schema | init-task
 internal/xdg/            XDG path resolution
 internal/config/         global config.yaml + project discovery (Viper)
 internal/bashenv/        static evaluation of bash environment files (§4.2)

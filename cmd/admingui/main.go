@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,12 +12,14 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jvzantvoort/admingui/assets"
 	"github.com/jvzantvoort/admingui/internal/bashenv"
 	"github.com/jvzantvoort/admingui/internal/config"
 	"github.com/jvzantvoort/admingui/internal/params"
 	"github.com/jvzantvoort/admingui/internal/project"
+	"github.com/jvzantvoort/admingui/internal/runner"
 	"github.com/jvzantvoort/admingui/internal/task"
 	"github.com/jvzantvoort/admingui/internal/ui"
 	"github.com/jvzantvoort/admingui/internal/xdg"
@@ -34,8 +38,9 @@ type command struct {
 func commands() []command {
 	return []command{
 		{"gui", "", "open the GUI (default)", func([]string) error { return ui.Run(ui.Options{Version: version}) }},
-		{"run", "<project> <task> [-p KEY=VAL]...", "start a task run in the background", notImplemented},
-		{"supervise", "--run-dir <dir>", "supervise one run (started by admingui itself)", notImplemented},
+		{"run", "[--wait] [-p KEY=VAL]... <project> <task>", "start a task run in the background", runCmd},
+		{"cancel", "<run dir>", "stop a running task", cancelCmd},
+		{"supervise", "--run-dir <dir>", "supervise one run (started by admingui itself)", superviseCmd},
 		{"reindex", "", "rebuild the run index from the run directories", notImplemented},
 		{"validate", "[project [task]]", "check projects (all by default) and show what they resolve to", validateCmd},
 		{"schema", "[name]", "list the shipped JSON Schemas, or print one", schemaCmd},
@@ -44,8 +49,17 @@ func commands() []command {
 	}
 }
 
+// exitStatus ends the program with a given status and no message.
+type exitStatus int
+
+func (e exitStatus) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
+		var status exitStatus
+		if errors.As(err, &status) {
+			os.Exit(int(status))
+		}
 		fmt.Fprintln(os.Stderr, "admingui:", err)
 		os.Exit(1)
 	}
@@ -263,4 +277,157 @@ func printTask(t *task.Task) {
 	for _, w := range t.Warnings {
 		row("warning", w)
 	}
+}
+
+// loadProject finds and loads one project by name.
+func loadProject(name string) (*project.Project, error) {
+	dirs, err := xdg.Resolve()
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := config.Load(dirs, os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	for _, ref := range cfg.Projects {
+		if ref.Name == name {
+			return project.Load(ref, dirs, bashenv.EnvironMap(os.Environ()))
+		}
+	}
+	return nil, fmt.Errorf("unknown project %q", name)
+}
+
+// paramFlags collects repeated -p KEY=VALUE flags.
+type paramFlags map[string]string
+
+func (p paramFlags) String() string { return "" }
+func (p paramFlags) Set(s string) error {
+	k, v, ok := strings.Cut(s, "=")
+	if !ok || k == "" {
+		return fmt.Errorf("want KEY=VALUE, got %q", s)
+	}
+	p[k] = v
+	return nil
+}
+
+func runCmd(args []string) error {
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	values := paramFlags{}
+	fs.Var(values, "p", "parameter `KEY=VALUE` (repeatable)")
+	wait := fs.Bool("wait", false, "follow the output and exit with the task's exit status")
+	// Allow flags before and after the positional arguments.
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		pos = append(pos, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+	if len(pos) != 2 {
+		return errors.New("usage: admingui run [--wait] [-p KEY=VALUE]... <project> <task>")
+	}
+	p, err := loadProject(pos[0])
+	if err != nil {
+		return err
+	}
+	t, err := task.Load(p, pos[1])
+	if err != nil {
+		return err
+	}
+	r, err := (&runner.Starter{}).Start(runner.Request{Project: p, Task: t, Params: values})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "run %s started\n  run dir: %s\n", r.ID, r.Dir)
+	if !*wait {
+		return nil
+	}
+	m, err := follow(r.Dir)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "run %s: %s after %s", r.ID, m.State, m.Duration(time.Now()).Round(time.Millisecond))
+	if m.Error != "" {
+		fmt.Fprintf(os.Stderr, " (%s)", m.Error)
+	}
+	fmt.Fprintln(os.Stderr)
+	switch {
+	case m.State == runner.StateSuccess:
+		return nil
+	case m.State == runner.StateCancelled:
+		return exitStatus(130)
+	case m.ExitCode != nil && *m.ExitCode != 0:
+		return exitStatus(*m.ExitCode)
+	default:
+		return exitStatus(1)
+	}
+}
+
+// follow prints console.jsonl as it grows until the run ends. Lines from stderr and
+// admingui go to stderr.
+func follow(runDir string) (*runner.Meta, error) {
+	var offset int64
+	var partial []byte
+	printNew := func() {
+		f, err := os.Open(runDir + "/" + runner.ConsoleFile)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			return
+		}
+		b, _ := io.ReadAll(f)
+		offset += int64(len(b))
+		partial = append(partial, b...)
+		for {
+			i := bytes.IndexByte(partial, '\n')
+			if i < 0 {
+				return
+			}
+			var rec struct{ Stream, Body string }
+			if json.Unmarshal(partial[:i], &rec) == nil {
+				switch rec.Stream {
+				case "stdout":
+					fmt.Println(rec.Body)
+				case "admingui":
+					fmt.Fprintln(os.Stderr, "admingui:", rec.Body)
+				default:
+					fmt.Fprintln(os.Stderr, rec.Body)
+				}
+			}
+			partial = partial[i+1:]
+		}
+	}
+	for {
+		m, err := runner.Inspect(runDir)
+		printNew()
+		if err != nil || m.State.Done() {
+			return m, err
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func cancelCmd(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: admingui cancel <run dir>")
+	}
+	return runner.Cancel(args[0])
+}
+
+func superviseCmd(args []string) error {
+	fs := flag.NewFlagSet("supervise", flag.ContinueOnError)
+	dir := fs.String("run-dir", "", "run directory prepared by admingui run")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *dir == "" {
+		return errors.New("--run-dir is required")
+	}
+	return runner.Supervise(*dir)
 }
