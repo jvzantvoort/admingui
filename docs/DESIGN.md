@@ -140,6 +140,18 @@ assignment, including ones that change `HOME`:
   blocks, `source`/`.`, commands and `PATH` manipulation by commands. The parser tracks
   how deeply blocks are nested, so an assignment inside a block or function is not treated
   as top-level.
+- **Bash semantics kept:**
+  - `NAME=x cmd` only sets the environment of `cmd`, so it is not an assignment.
+  - Assignments in a pipeline or after `&` run in a subshell and have no effect.
+  - `${NAME:=word}` assigns even inside another command's arguments
+    (`: ${PROJDIR:=…}`).
+  - `export A=1 B=$A` expands all its arguments first, so `B` gets the old `A`.
+  - Readonly variables cannot be reassigned.
+  - Here-document bodies are skipped.
+  - An unconditional top-level `return` or `exit` ends the file. A conditional one
+    (`[ … ] || return`) makes everything after it conditional.
+- **Warnings:** `source`/`.` and `eval` are not followed. Each produces a warning, as do
+  CRLF line endings.
 - **Unresolvable:** if a variable is assigned a value the parser cannot evaluate (`$(…)`,
   backticks, `$((…))`, arrays), or assigned inside a conditional or block, it is marked
   *unresolved*. A value that references an unresolved variable is unresolved too.
@@ -540,7 +552,8 @@ cmd/admingui/            main: GUI (default) and subcommands
                          run | supervise | reindex | validate | schema | init-task
 internal/xdg/            XDG path resolution
 internal/config/         global config.yaml + project discovery (Viper)
-internal/project/        Project model, env resolution, static bash env-file parser
+internal/bashenv/        static evaluation of bash environment files (§4.2)
+internal/project/        Project model, env resolution
 internal/task/           task.yaml loading and validation
 internal/params/         parameter types, registry, resolvers (extension point)
 internal/runner/         launch supervisor, embedded bash launcher, supervise loop, cancel,
