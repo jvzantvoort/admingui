@@ -84,6 +84,7 @@ projects:
 ui:
   theme: dark
   log_max_lines: 1000
+  history_keep: 30
 `)
 	cfg, err := Load(d, func(k string) string {
 		if k == "WORK" {
@@ -106,7 +107,7 @@ ui:
 		!infra.ConfigurationFileSet {
 		t.Errorf("infra = %+v", infra)
 	}
-	if cfg.UI.Theme != "dark" || cfg.UI.LogMaxLines != 1000 || len(cfg.Warnings) != 0 {
+	if cfg.UI.Theme != "dark" || cfg.UI.LogMaxLines != 1000 || cfg.UI.HistoryKeep != 30 || len(cfg.Warnings) != 0 {
 		t.Errorf("ui = %+v, warnings %v", cfg.UI, cfg.Warnings)
 	}
 }
@@ -118,6 +119,7 @@ func TestGlobalConfigErrors(t *testing.T) {
 		"duplicate":      "projects:\n  - name: a\n  - name: a\n",
 		"bad theme":      "ui:\n  theme: purple\n",
 		"bad line count": "ui:\n  log_max_lines: 0\n",
+		"bad history":    "ui:\n  history_keep: -1\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := testDirs(t)

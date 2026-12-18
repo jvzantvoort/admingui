@@ -102,6 +102,7 @@ projects:
 ui:
   theme: system          # system | light | dark
   log_max_lines: 50000   # viewer ring buffer
+  history_keep: 200      # finished runs kept per task (§10)
 ```
 
 ### 4.2 Environment file
@@ -572,27 +573,44 @@ SQLite is an index, used for fast history and filtering. It is rebuildable from 
 
 ```sql
 CREATE TABLE runs (
-  run_id      TEXT PRIMARY KEY,
-  project     TEXT NOT NULL,
-  task        TEXT NOT NULL,
-  state       TEXT NOT NULL,
-  exit_code   INTEGER,
-  started_at  TEXT NOT NULL,     -- RFC 3339 UTC
-  ended_at    TEXT,
-  duration_ms INTEGER,
-  run_dir     TEXT NOT NULL,
-  artifact_dir TEXT,
-  parameters  TEXT               -- JSON, secrets redacted
+  run_id       TEXT PRIMARY KEY,   -- UUIDv7: sorts by creation time
+  project      TEXT NOT NULL,
+  task         TEXT NOT NULL,
+  state        TEXT NOT NULL,
+  exit_code    INTEGER,
+  error        TEXT NOT NULL DEFAULT '',
+  created_at   TEXT NOT NULL,      -- fixed-width RFC 3339 UTC, sortable as text
+  started_at   TEXT,
+  ended_at     TEXT,
+  duration_ms  INTEGER,
+  run_dir      TEXT NOT NULL,
+  artifact_dir TEXT NOT NULL DEFAULT '',
+  parameters   TEXT NOT NULL DEFAULT '{}'  -- JSON, secrets redacted
 );
-CREATE INDEX runs_task_started ON runs(project, task, started_at DESC);
-
-CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);   -- schema_version, ...
+CREATE INDEX runs_task ON runs(project, task, run_id DESC);
+CREATE INDEX runs_active ON runs(state) WHERE state IN ('QUEUED', 'RUNNING');
 ```
 
-Migrations are numbered SQL files embedded with `go:embed` and applied at startup. Only the
-GUI process writes the DB (supervisors write only files), so there is no write contention.
-The GUI updates the index when it sees a `run.json` change. Retention (`ui.history_keep: 200`
-per task) prunes old run dirs and their rows.
+**Migrations:** numbered SQL files (`internal/store/migrations/0001_runs.sql`, …), embedded
+with `go:embed`, are applied at startup. **Decision:** the schema version lives in
+`PRAGMA user_version`, not in a `meta` table, because it is transactional together with
+the migration. A database written by a newer admingui is refused instead of being
+downgraded.
+
+**Writers:** the GUI and the CLI (`admingui run` indexes a run when it starts and, with
+`--wait`, when it ends). The database uses WAL mode with a busy timeout, so both can write
+at the same time. Supervisors write only files.
+
+**Keeping it current:** before showing a task's history, `SyncTask` brings the rows in
+line with the run directories. It adds new runs, updates states (marking lost runs on the
+way) and drops rows whose directory is gone. `admingui reindex` rebuilds the whole index.
+
+**Retention:** `ui.history_keep` (default 200) finished runs per task are kept.
+`admingui prune [--keep N] [--dry-run]` (and later the GUI) deletes the run directories
+of older finished runs, plus their rows. Active runs are never pruned. **Artifact
+directories are never deleted**, because the reports are the point of a run.
+
+CLI: `admingui history [-n N] <project> <task>` lists a task's runs.
 
 ---
 
@@ -627,7 +645,8 @@ scaffolds a task dir from the example.
 
 ```
 cmd/admingui/            main: GUI (default) and subcommands
-                         run | cancel | supervise | reindex | validate | schema | init-task
+                         run | cancel | logs | history | reindex | prune | supervise |
+                         validate | schema | init-task
 internal/xdg/            XDG path resolution
 internal/config/         global config.yaml + project discovery (Viper)
 internal/bashenv/        static evaluation of bash environment files (§4.2)

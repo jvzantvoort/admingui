@@ -46,6 +46,7 @@ type ProjectRef struct {
 type UI struct {
 	Theme       string // system, light or dark
 	LogMaxLines int
+	HistoryKeep int // finished runs kept per task
 }
 
 // Config is the global configuration.
@@ -59,12 +60,13 @@ type Config struct {
 const (
 	DefaultTheme       = "system"
 	DefaultLogMaxLines = 50000
+	DefaultHistoryKeep = 200
 )
 
 // Load reads the optional config.yaml and discovers projects in the config directory.
 // getenv expands $VAR in paths in config.yaml.
 func Load(dirs xdg.Dirs, getenv func(string) string) (*Config, error) {
-	cfg := &Config{UI: UI{Theme: DefaultTheme, LogMaxLines: DefaultLogMaxLines}}
+	cfg := &Config{UI: UI{Theme: DefaultTheme, LogMaxLines: DefaultLogMaxLines, HistoryKeep: DefaultHistoryKeep}}
 	byName := map[string]ProjectRef{}
 
 	discovered, err := discover(dirs)
@@ -117,7 +119,7 @@ func discover(dirs xdg.Dirs) ([]ProjectRef, error) {
 	return refs, nil
 }
 
-var knownGlobalKeys = []string{"projects", "ui", "ui.theme", "ui.log_max_lines"}
+var knownGlobalKeys = []string{"projects", "ui", "ui.theme", "ui.log_max_lines", "ui.history_keep"}
 
 func readGlobal(cfg *Config, dirs xdg.Dirs, path string, getenv func(string) string) ([]ProjectRef, error) {
 	v := viper.New()
@@ -137,6 +139,13 @@ func readGlobal(cfg *Config, dirs xdg.Dirs, path string, getenv func(string) str
 			cfg.UI.Theme = t
 		default:
 			return nil, fmt.Errorf("config: %s: ui.theme must be system, light or dark, not %q", path, t)
+		}
+	}
+	if v.IsSet("ui.history_keep") {
+		if n := v.GetInt("ui.history_keep"); n > 0 {
+			cfg.UI.HistoryKeep = n
+		} else {
+			return nil, fmt.Errorf("config: %s: ui.history_keep must be a positive number", path)
 		}
 	}
 	if v.IsSet("ui.log_max_lines") {

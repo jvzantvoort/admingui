@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/jvzantvoort/admingui/internal/runlog"
 	"github.com/jvzantvoort/admingui/internal/runner"
 	"github.com/jvzantvoort/admingui/internal/status"
+	"github.com/jvzantvoort/admingui/internal/store"
 	"github.com/jvzantvoort/admingui/internal/task"
 	"github.com/jvzantvoort/admingui/internal/ui"
 	"github.com/jvzantvoort/admingui/internal/xdg"
@@ -43,7 +45,9 @@ func commands() []command {
 		{"cancel", "<run dir>", "stop a running task", cancelCmd},
 		{"logs", "[-f] [--attrs] <run dir>", "show a run's log", logsCmd},
 		{"supervise", "--run-dir <dir>", "supervise one run (started by admingui itself)", superviseCmd},
-		{"reindex", "", "rebuild the run index from the run directories", notImplemented},
+		{"history", "[-n N] <project> <task>", "list a task's runs", historyCmd},
+		{"reindex", "", "rebuild the run index from the run directories", reindexCmd},
+		{"prune", "[--keep N] [--dry-run] [project [task]]", "delete old run directories (not artifacts)", pruneCmd},
 		{"validate", "[project [task]]", "check projects (all by default) and show what they resolve to", validateCmd},
 		{"schema", "[name]", "list the shipped JSON Schemas, or print one", schemaCmd},
 		{"init-task", "<project> <task>", "scaffold a new task directory", notImplemented},
@@ -281,8 +285,13 @@ func printTask(t *task.Task) {
 	}
 }
 
-// loadProject finds and loads one project by name.
-func loadProject(name string) (*project.Project, error) {
+// workspace is the resolved configuration of this user.
+type workspace struct {
+	dirs xdg.Dirs
+	cfg  *config.Config
+}
+
+func loadWorkspace() (*workspace, error) {
 	dirs, err := xdg.Resolve()
 	if err != nil {
 		return nil, err
@@ -291,12 +300,43 @@ func loadProject(name string) (*project.Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, ref := range cfg.Projects {
+	return &workspace{dirs: dirs, cfg: cfg}, nil
+}
+
+// project loads one project by name.
+func (w *workspace) project(name string) (*project.Project, error) {
+	for _, ref := range w.cfg.Projects {
 		if ref.Name == name {
-			return project.Load(ref, dirs, bashenv.EnvironMap(os.Environ()))
+			return project.Load(ref, w.dirs, bashenv.EnvironMap(os.Environ()))
 		}
 	}
 	return nil, fmt.Errorf("unknown project %q", name)
+}
+
+// projects loads all projects, reporting the ones that fail on stderr.
+func (w *workspace) projects() []*project.Project {
+	var out []*project.Project
+	environ := bashenv.EnvironMap(os.Environ())
+	for _, ref := range w.cfg.Projects {
+		p, err := project.Load(ref, w.dirs, environ)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "admingui: skipping:", err)
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func (w *workspace) store() (*store.Store, error) { return store.Open(w.dirs.DatabasePath()) }
+
+// loadProject finds and loads one project by name.
+func loadProject(name string) (*project.Project, error) {
+	w, err := loadWorkspace()
+	if err != nil {
+		return nil, err
+	}
+	return w.project(name)
 }
 
 // paramFlags collects repeated -p KEY=VALUE flags.
@@ -332,7 +372,11 @@ func runCmd(args []string) error {
 	if len(pos) != 2 {
 		return errors.New("usage: admingui run [--wait] [-p KEY=VALUE]... <project> <task>")
 	}
-	p, err := loadProject(pos[0])
+	w, err := loadWorkspace()
+	if err != nil {
+		return err
+	}
+	p, err := w.project(pos[0])
 	if err != nil {
 		return err
 	}
@@ -340,10 +384,23 @@ func runCmd(args []string) error {
 	if err != nil {
 		return err
 	}
+	db, err := w.store()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
 	r, err := (&runner.Starter{}).Start(runner.Request{Project: p, Task: t, Params: values})
 	if err != nil {
 		return err
 	}
+	index := func() {
+		if m, err := runner.Inspect(r.Dir); err == nil {
+			if err := db.Put(m, r.Dir); err != nil {
+				fmt.Fprintln(os.Stderr, "admingui: updating the run index:", err)
+			}
+		}
+	}
+	index()
 	fmt.Fprintf(os.Stderr, "run %s started\n  run dir: %s\n", r.ID, r.Dir)
 	if !*wait {
 		return nil
@@ -352,6 +409,7 @@ func runCmd(args []string) error {
 	if err != nil {
 		return err
 	}
+	index()
 	fmt.Fprintf(os.Stderr, "run %s: %s after %s", r.ID, m.State, m.Duration(time.Now()).Round(time.Millisecond))
 	if m.Error != "" {
 		fmt.Fprintf(os.Stderr, " (%s)", m.Error)
@@ -484,5 +542,147 @@ func checkStatusSchema(p *project.Project, t *task.Task) error {
 		row("latest status", "valid ("+path+")")
 		return nil
 	}
+	return nil
+}
+
+func historyCmd(args []string) error {
+	fs := flag.NewFlagSet("history", flag.ContinueOnError)
+	limit := fs.Int("n", 20, "number of runs to show (0: all)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 2 {
+		return errors.New("usage: admingui history [-n N] <project> <task>")
+	}
+	w, err := loadWorkspace()
+	if err != nil {
+		return err
+	}
+	p, err := w.project(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	db, err := w.store()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := db.SyncTask(p, fs.Arg(1)); err != nil {
+		return err
+	}
+	runs, err := db.Runs(p.Name, fs.Arg(1), *limit)
+	if err != nil {
+		return err
+	}
+	if len(runs) == 0 {
+		fmt.Println("no runs")
+		return nil
+	}
+	fmt.Printf("%-36s  %-19s  %-9s  %4s  %10s  %s\n", "RUN", "STARTED", "STATE", "EXIT", "DURATION", "PARAMETERS")
+	for _, r := range runs {
+		exit := "-"
+		if r.ExitCode != nil {
+			exit = strconv.Itoa(*r.ExitCode)
+		}
+		dur := "-"
+		switch {
+		case r.EndedAt != nil:
+			dur = r.Duration.Round(time.Millisecond).String()
+		case r.StartedAt != nil:
+			dur = time.Since(*r.StartedAt).Round(time.Second).String() + "…"
+		}
+		var ps []string
+		for k, v := range r.Parameters {
+			ps = append(ps, k+"="+v)
+		}
+		sort.Strings(ps)
+		fmt.Printf("%-36s  %-19s  %-9s  %4s  %10s  %s\n", r.RunID, r.CreatedAt.Local().Format("2006-01-02 15:04:05"),
+			r.State, exit, dur, strings.Join(ps, " "))
+	}
+	return nil
+}
+
+func reindexCmd(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: admingui reindex")
+	}
+	w, err := loadWorkspace()
+	if err != nil {
+		return err
+	}
+	db, err := w.store()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	st, err := db.Reindex(w.projects())
+	if err != nil {
+		return err
+	}
+	fmt.Printf("indexed %d runs of %d tasks in %d projects (%s)\n", st.Runs, st.Tasks, st.Projects, w.dirs.DatabasePath())
+	return nil
+}
+
+func pruneCmd(args []string) error {
+	fs := flag.NewFlagSet("prune", flag.ContinueOnError)
+	keep := fs.Int("keep", 0, "finished runs to keep per task (default: ui.history_keep)")
+	dryRun := fs.Bool("dry-run", false, "only show what would be deleted")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 2 {
+		return errors.New("usage: admingui prune [--keep N] [--dry-run] [project [task]]")
+	}
+	w, err := loadWorkspace()
+	if err != nil {
+		return err
+	}
+	if *keep == 0 {
+		*keep = w.cfg.UI.HistoryKeep
+	}
+	db, err := w.store()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var projects []*project.Project
+	if fs.NArg() >= 1 {
+		p, err := w.project(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		projects = []*project.Project{p}
+	} else {
+		projects = w.projects()
+	}
+	verb := "deleted"
+	if *dryRun {
+		verb = "would delete"
+	}
+	total := 0
+	for _, p := range projects {
+		var tasks []string
+		if fs.NArg() == 2 {
+			tasks = []string{fs.Arg(1)}
+		} else {
+			entries, _ := os.ReadDir(p.CacheDir)
+			for _, e := range entries {
+				if e.IsDir() {
+					tasks = append(tasks, e.Name())
+				}
+			}
+		}
+		for _, t := range tasks {
+			pruned, err := db.Prune(p, t, *keep, *dryRun)
+			if err != nil {
+				return err
+			}
+			for _, id := range pruned {
+				fmt.Printf("%s %s\n", verb, p.RunDir(t, id))
+			}
+			total += len(pruned)
+		}
+	}
+	fmt.Printf("%s %d run directories, keeping %d finished runs per task\n", verb, total, *keep)
 	return nil
 }
