@@ -8,12 +8,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/jvzantvoort/admingui/assets"
 	"github.com/jvzantvoort/admingui/internal/bashenv"
 	"github.com/jvzantvoort/admingui/internal/config"
+	"github.com/jvzantvoort/admingui/internal/params"
 	"github.com/jvzantvoort/admingui/internal/project"
+	"github.com/jvzantvoort/admingui/internal/task"
 	"github.com/jvzantvoort/admingui/internal/ui"
 	"github.com/jvzantvoort/admingui/internal/xdg"
 )
@@ -110,9 +113,6 @@ func validateCmd(args []string) error {
 	if fs.NArg() > 2 {
 		return errors.New("usage: admingui validate [project [task]]")
 	}
-	if fs.NArg() == 2 {
-		return fmt.Errorf("task validation: %w", errNotImplemented)
-	}
 	dirs, err := xdg.Resolve()
 	if err != nil {
 		return err
@@ -125,7 +125,7 @@ func validateCmd(args []string) error {
 		fmt.Println("warning:", w)
 	}
 	refs := cfg.Projects
-	if fs.NArg() == 1 {
+	if fs.NArg() >= 1 {
 		refs = nil
 		for _, r := range cfg.Projects {
 			if r.Name == fs.Arg(0) {
@@ -142,6 +142,18 @@ func validateCmd(args []string) error {
 	}
 
 	environ := bashenv.EnvironMap(os.Environ())
+	if fs.NArg() == 2 {
+		p, err := project.Load(refs[0], dirs, environ)
+		if err != nil {
+			return err
+		}
+		t, err := task.Load(p, fs.Arg(1))
+		if err != nil {
+			return err
+		}
+		printTask(t)
+		return nil
+	}
 	failed := 0
 	for i, ref := range refs {
 		if i > 0 {
@@ -189,5 +201,66 @@ func printProject(ref config.ProjectRef, dirs xdg.Dirs, environ map[string]strin
 	for _, w := range p.Warnings {
 		row("warning", w)
 	}
-	return true
+	tasks, errs := task.LoadAll(p)
+	for _, t := range tasks {
+		row("task", fmt.Sprintf("%-20s ok  %s", t.ID, t.Name))
+		for _, w := range t.Warnings {
+			row("warning", w)
+		}
+	}
+	for _, err := range errs {
+		row("task error", err.Error())
+	}
+	if len(tasks) == 0 && len(errs) == 0 {
+		row("tasks", "(none in "+p.TasksDir()+")")
+	}
+	return len(errs) == 0
+}
+
+func printTask(t *task.Task) {
+	row := func(k, v string) { fmt.Printf("  %-14s %s\n", k, v) }
+	fmt.Printf("%s: ok (%s)\n", t.ID, t.Name)
+	if t.Description != "" {
+		row("description", t.Description)
+	}
+	row("command", t.Shell+" -c "+strconv.Quote(t.Command))
+	row("workdir", t.Workdir)
+	timeout := "none"
+	if t.Timeout > 0 {
+		timeout = t.Timeout.String()
+	}
+	row("timeout", timeout)
+	row("concurrency", t.Concurrency)
+	for _, e := range t.Env {
+		row("env", e.Name+"="+e.Value)
+	}
+	for i, s := range t.Stages {
+		row("stage", fmt.Sprintf("%d. %s (%s)", i+1, s.Name, s.ID))
+	}
+	for _, d := range t.Parameters {
+		desc := d.Type
+		if d.Required {
+			desc += ", required"
+		}
+		if d.HasDefault {
+			def := d.Default
+			if params.IsSensitive(d) {
+				def = "(hidden)"
+			}
+			desc += ", default " + strconv.Quote(def)
+		}
+		if len(d.Choices) > 0 {
+			desc += ", one of " + strings.Join(d.Choices, "|")
+		}
+		if d.Pattern != "" {
+			desc += ", matching " + d.Pattern
+		}
+		row("parameter", fmt.Sprintf("%s (%s)", d.Name, desc))
+	}
+	if t.StatusSchema != "" {
+		row("status schema", t.StatusSchema)
+	}
+	for _, w := range t.Warnings {
+		row("warning", w)
+	}
 }

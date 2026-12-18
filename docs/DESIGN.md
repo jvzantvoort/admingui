@@ -250,26 +250,45 @@ separates **definition**, **UI input**, and **resolution**:
 // internal/params
 type Definition struct {          // parsed from task.yaml; unknown keys kept in Extra
     Name, Label, Type, Description string
-    Default  any
-    Required bool
-    Extra    map[string]any
+    Default    string             // values are strings: they end up in environment variables
+    HasDefault bool
+    Required   bool
+    Pattern    string
+    Choices    []string
+    Extra      map[string]any
 }
 
-type Type interface {
+type Type interface {             // registered with params.Register
     ID() string                                   // "string", "choice", ...
-    Widget(def Definition) InputWidget            // Fyne input for the form
-    Validate(def Definition, raw string) error
+    CheckDefinition(d Definition) error           // type-specific definition checks
+    Validate(d Definition, value string) error    // one non-empty value
 }
 
-type Resolver interface {                         // future: secret stores, file contents, ...
-    Resolve(ctx context.Context, def Definition, raw string) (env map[string]string, err error)
-}
+type Sensitive interface{ Sensitive() bool }      // optional: values are redacted
+
+func Resolve(defs []Definition, supplied map[string]string) ([]Value, error)
 ```
 
-Types are registered in a registry, so new types (e.g. `secret` from a keyring,
-`multichoice`, `date`) are added without touching the runner or the UI layout. The run form
-is generated from the definitions. The values used are stored in `run.json` (secrets
-redacted) so a past run can be re-run with the same parameters.
+Built-in types are `string`, `int`, `bool`, `choice`, `path` and `secret`. New types, such
+as a keyring-backed secret, `multichoice` or `date`, are added with `Register`, without
+touching the runner.
+
+**Decision:** types carry no UI code. The UI maps a type ID to an input widget (`path`
+gets a file chooser, `secret` a password entry, unknown IDs a plain entry), so `params`
+does not depend on Fyne. `Resolve` is the single point where future resolvers (secret
+stores, file contents) can hook in.
+
+**Rules:**
+- A parameter name must match `[A-Z_][A-Z0-9_]*` and may not be reserved. Reserved are the
+  `PROJ*` directories, `ADMINGUI_*`, `__AG_*`, `TRACEPARENT`, `OTEL_SERVICE_NAME`,
+  `OTEL_RESOURCE_ATTRIBUTES`, `HOME`, `PATH`, `SHELL`, `PWD`, `OLDPWD`, `IFS`, `BASH_ENV`
+  and `ENV`. The same list applies to task `env:` entries.
+- A `pattern` is a Go regular expression, unanchored unless written with `^…$`.
+- A `bool` without a default is `false`.
+- An empty value is valid unless the parameter is `required`.
+
+The values used are stored in `run.json`, with secrets redacted, so a past run can be
+re-run with the same parameters.
 
 ---
 
