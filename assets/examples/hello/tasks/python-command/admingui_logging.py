@@ -152,8 +152,32 @@ class Stopped(SystemExit):
         super().__init__(143)
 
 
+# A Stop that arrives while the main thread updates the status or writes a log line is
+# held back until it is done, so that neither is left half-written and a stage never
+# stays RUNNING because Stopped was raised just after it started.
+_held = threading.local()
+_stop_pending = False
+
+
 def _on_term(signum: int, frame: Any) -> None:
+    global _stop_pending
+    if getattr(_held, "depth", 0):
+        _stop_pending = True
+        return
     raise Stopped()
+
+
+@contextlib.contextmanager
+def _hold_stop() -> Iterator[None]:
+    global _stop_pending
+    _held.depth = getattr(_held, "depth", 0) + 1
+    try:
+        yield
+    finally:
+        _held.depth -= 1
+    if _held.depth == 0 and _stop_pending and threading.current_thread() is threading.main_thread():
+        _stop_pending = False
+        raise Stopped()
 
 
 def setup(level: int = logging.DEBUG, name: Optional[str] = None,
@@ -172,6 +196,13 @@ def setup(level: int = logging.DEBUG, name: Optional[str] = None,
         handler = logging.StreamHandler(sys.stderr)
         handler.setFormatter(PlainFormatter())
     handler.addFilter(_StageFilter())
+    emit = handler.emit
+
+    def held_emit(record: logging.LogRecord) -> None:
+        with _hold_stop():
+            emit(record)
+
+    handler.emit = held_emit  # type: ignore[method-assign]
     logging.basicConfig(level=level, handlers=[handler], force=True)
     logging.captureWarnings(True)
     log = logging.getLogger(name or os.environ.get("ADMINGUI_TASK") or "task")
@@ -237,7 +268,7 @@ def _fraction(p: Union[float, int, str]) -> float:
 
 def stage_start(sid: str, name: Optional[str] = None) -> None:
     """The stage is RUNNING, and later log records are tagged with it."""
-    with _status.lock:
+    with _status.lock, _hold_stop():
         s = _status.get(sid)
         if name is not None:
             s["name"] = name
@@ -250,7 +281,7 @@ def stage_end(sid: str, state: str = "SUCCESS", message: Optional[str] = None) -
     """Ends the stage: SUCCESS (the default), FAILED or SKIPPED."""
     if state not in _STAGE_STATES:
         raise ValueError(f"stage state must be SUCCESS, FAILED or SKIPPED, not {state!r}")
-    with _status.lock:
+    with _status.lock, _hold_stop():
         s = _status.get(sid)
         s.update(state=state, ended_at=_now())
         if message is not None:
@@ -267,28 +298,28 @@ def stage_skip(sid: str, message: Optional[str] = None) -> None:
 
 
 def stage_message(sid: str, message: str) -> None:
-    with _status.lock:
+    with _status.lock, _hold_stop():
         _status.get(sid)["message"] = message
         _status.write()
 
 
 def stage_progress(sid: str, progress: Union[float, int, str]) -> None:
     """Sets a stage's progress: 0 to 1, or a percentage such as "40%"."""
-    with _status.lock:
+    with _status.lock, _hold_stop():
         _status.get(sid)["progress"] = _fraction(progress)
         _status.write()
 
 
 def set_message(message: str) -> None:
     """Sets the run's overall message."""
-    with _status.lock:
+    with _status.lock, _hold_stop():
         _status.message = message
         _status.write()
 
 
 def set_progress(progress: Union[float, int, str]) -> None:
     """Sets the run's overall progress: 0 to 1, or a percentage such as "40%"."""
-    with _status.lock:
+    with _status.lock, _hold_stop():
         _status.progress = _fraction(progress)
         _status.write()
 
@@ -299,11 +330,11 @@ def stage(sid: str, name: Optional[str] = None) -> Iterator[None]:
 
     A stage the block ended itself (stage_end, stage_skip, die) is left as it is.
     """
-    stage_start(sid, name)
     try:
+        stage_start(sid, name)  # a Stop during it is raised here, inside the try
         yield
     except BaseException as e:
-        if _status.stages[sid]["state"] == "RUNNING":
+        if _status.stages.get(sid, {}).get("state") == "RUNNING":
             if isinstance(e, Stopped):
                 logging.getLogger(__name__).warning("Stopped")
                 stage_end(sid, "FAILED", "stopped")

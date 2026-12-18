@@ -309,7 +309,7 @@ func TestExamplePythonCommand(t *testing.T) {
 	// Stop: SIGTERM raises Stopped; the stage ends FAILED and the run CANCELLED.
 	_, r = e.start("python-command", map[string]string{"COMMAND": "sh -c 'echo started; sleep 30'"})
 	deadline := time.Now().Add(10 * time.Second)
-	for !strings.Contains(logText(t, r), "started") {
+	for !strings.Contains(logText(t, r), "INFO [run] started") { // the command's output
 		if time.Now().After(deadline) {
 			t.Fatalf("the command did not start:\n%s", logText(t, r))
 		}
@@ -328,6 +328,25 @@ func TestExamplePythonCommand(t *testing.T) {
 	}
 	if !strings.Contains(logText(t, r), "WARN [run] Stopped") {
 		t.Errorf("no Stopped record:\n%s", logText(t, r))
+	}
+
+	// Stop at any moment, also while a stage starts or a log line is written: no stage
+	// is left RUNNING.
+	for i := 0; i < 8; i++ {
+		_, r = e.start("python-command", map[string]string{"COMMAND": "sleep 30"})
+		time.Sleep(time.Duration(i) * 15 * time.Millisecond)
+		if err := runner.Cancel(r.Dir); err != nil {
+			t.Fatal(err)
+		}
+		if m := e.wait(r); m.State != runner.StateCancelled {
+			t.Errorf("stop after %d ms: %s", i*15, m.State)
+		}
+		if _, err := os.Stat(filepath.Join(r.Dir, runner.StatusFile)); err != nil {
+			continue // stopped before the first status
+		}
+		if got := stages(t, tk, r.Dir); strings.Contains(got, "RUNNING") {
+			t.Errorf("stop after %d ms: stages %s\n%s", i*15, got, logText(t, r))
+		}
 	}
 }
 
