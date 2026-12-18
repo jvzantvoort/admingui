@@ -98,9 +98,9 @@ func (e *exampleEnv) start(id string, params map[string]string) (*task.Task, *ru
 	}
 	e.t.Cleanup(func() {
 		if m, err := runner.ReadMeta(r.Dir); err == nil && m.TaskPGID > 0 {
-			syscall.Kill(-m.TaskPGID, syscall.SIGKILL)
+			_ = syscall.Kill(-m.TaskPGID, syscall.SIGKILL)
 		}
-		runner.Wait(r.Dir, 20*time.Millisecond)
+		_, _ = runner.Wait(r.Dir, 20*time.Millisecond)
 	})
 	return tk, r
 }

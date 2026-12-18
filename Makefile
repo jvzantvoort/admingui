@@ -8,13 +8,27 @@ GO       ?= go
 
 VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS  := -s -w -X main.version=$(VERSION)
+# Recursive (=), so that it is evaluated only where used: CI reads variables before Go
+# is installed.
+GOARCH    = $(shell $(GO) env GOARCH)
+
+# RPM version from VERSION: v1.2.3 -> 1.2.3, v1.2.3-rc1 -> 1.2.3~rc1 (sorts before 1.2.3),
+# v1.2.3-4-gabc123 -> 1.2.3^4.gabc123 (after 1.2.3), an untagged abc123 -> 0^gabc123.
+RPM_VERSION := $(shell echo '$(VERSION)' | sed -E 's/^v//; s/-([0-9]+)-g([0-9a-f]+)/^\1.g\2/; \
+                 s/-dirty$$/.dirty/; s/-/~/g; /^[0-9]+\.[0-9]/!s/^/0^g/')
+
+# Pinned tool versions, also used by the CI workflows.
+GOLANGCI_LINT_VERSION := v2.12.2
+GOVULNCHECK_VERSION   := v1.1.4
+NFPM_VERSION          := v2.49.2
 
 # RPM packages needed to build Fyne (cgo, GLFW) on RHEL/Fedora.
 BUILD_DEPS := gcc libX11-devel libXcursor-devel libXrandr-devel libXinerama-devel \
               libXi-devel libXxf86vm-devel mesa-libGL-devel wayland-devel libxkbcommon-devel
 
 .DEFAULT_GOAL := build
-.PHONY: help build build-wayland run test test-race lint fmt vet install uninstall dist clean deps-check
+.PHONY: help build build-wayland run test test-race cover lint lint-full vuln tidy-check ci fmt vet \
+        install uninstall dist rpm clean deps-check
 
 help: ## Show this help
 	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -34,6 +48,11 @@ test: ## Run unit tests
 test-race: ## Run unit tests with the race detector
 	$(GO) test -race ./...
 
+cover: ## Run unit tests with coverage; writes build/coverage.out (TESTFLAGS=-race to add)
+	@mkdir -p $(BUILDDIR)
+	$(GO) test $(TESTFLAGS) -covermode=atomic -coverprofile=$(BUILDDIR)/coverage.out ./...
+	@$(GO) tool cover -func=$(BUILDDIR)/coverage.out | tail -1
+
 fmt: ## Format the code
 	gofmt -s -w .
 
@@ -42,6 +61,17 @@ vet: ## Run go vet
 
 lint: vet ## Check formatting and run go vet
 	@out=$$(gofmt -s -l .); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+
+lint-full: ## Run golangci-lint (.golangci.yml); CI pins the version in GOLANGCI_LINT_VERSION
+	golangci-lint run ./...
+
+vuln: ## Check for known vulnerabilities with govulncheck
+	$(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
+tidy-check: ## Check that go.mod and go.sum are tidy
+	$(GO) mod tidy -diff
+
+ci: tidy-check lint lint-full test-race vuln ## Run the checks CI runs
 
 install: build ## Install binary, task author files and desktop file under PREFIX (default ~/.local)
 	install -Dm755 $(BUILDDIR)/$(BINARY) $(DESTDIR)$(PREFIX)/bin/$(BINARY)
@@ -56,15 +86,28 @@ uninstall: ## Remove what `make install` installed
 	rm -f  $(DESTDIR)$(PREFIX)/bin/$(BINARY) $(DESTDIR)$(PREFIX)/share/applications/admingui.desktop
 	rm -rf $(DESTDIR)$(PREFIX)/share/admingui
 
-dist: build ## Create a tarball in build/
+dist: build build-wayland ## Create a tarball (both builds, under usr/local) in build/
 	rm -rf $(BUILDDIR)/stage
 	$(MAKE) install DESTDIR=$(CURDIR)/$(BUILDDIR)/stage PREFIX=/usr/local
-	tar -C $(BUILDDIR)/stage -czf $(BUILDDIR)/$(BINARY)-$(VERSION)-linux-$(shell $(GO) env GOARCH).tar.gz .
+	install -m755 $(BUILDDIR)/$(BINARY)-wayland $(BUILDDIR)/stage/usr/local/bin/
+	tar -C $(BUILDDIR)/stage -czf $(BUILDDIR)/$(BINARY)-$(VERSION)-linux-$(GOARCH).tar.gz .
+
+rpm: build build-wayland ## Create an RPM (both builds, under /usr) in build/ with nfpm
+	rm -rf $(BUILDDIR)/rpmroot
+	$(MAKE) install DESTDIR=$(CURDIR)/$(BUILDDIR)/rpmroot PREFIX=/usr
+	install -m755 $(BUILDDIR)/$(BINARY)-wayland $(BUILDDIR)/rpmroot/usr/bin/
+	@# nfpm itself needs a newer Go than admingui; GOTOOLCHAIN=auto fetches it for this run.
+	RPM_VERSION='$(RPM_VERSION)' GOARCH=$(GOARCH) GOTOOLCHAIN=auto \
+	  $(GO) run github.com/goreleaser/nfpm/v2/cmd/nfpm@$(NFPM_VERSION) package \
+	  --config packaging/nfpm.yaml --packager rpm --target $(BUILDDIR)/
 
 deps-check: ## Check that the RPM build dependencies are installed
 	@missing=$$(rpm -q $(BUILD_DEPS) | awk '/not installed/{print $$2}'); \
 	if [ -n "$$missing" ]; then echo "missing: $$missing"; echo "install: sudo dnf install $$missing"; exit 1; \
 	else echo "all build dependencies installed"; fi
+
+print-%: # Print a variable, for CI: make -s print-GOLANGCI_LINT_VERSION
+	@echo '$($*)'
 
 clean: ## Remove build output
 	rm -rf $(BUILDDIR)

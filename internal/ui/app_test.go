@@ -180,9 +180,9 @@ func (f *fixture) screenshot(name string) {
 func (f *fixture) killRun(dir string) {
 	f.t.Cleanup(func() {
 		if m, err := runner.ReadMeta(dir); err == nil && m.TaskPGID > 0 {
-			syscall.Kill(-m.TaskPGID, syscall.SIGKILL)
+			_ = syscall.Kill(-m.TaskPGID, syscall.SIGKILL)
 		}
-		runner.Wait(dir, 20*time.Millisecond)
+		_, _ = runner.Wait(dir, 20*time.Millisecond)
 	})
 }
 
@@ -423,7 +423,9 @@ func TestActiveRuns(t *testing.T) {
 	f.waitFor("the tree to show the outside run", func() bool {
 		return g.latest["billing"]["slow"].RunID == r.ID.String() && strings.Contains(g.statusBar.Text, "1 run active")
 	})
-	runner.Cancel(r.Dir)
+	if err := runner.Cancel(r.Dir); err != nil {
+		t.Fatal(err)
+	}
 	f.waitFor("the outside run to end", func() bool { return g.latest["billing"]["slow"].State == runner.StateCancelled })
 	if strings.Contains(g.statusBar.Text, "active ·") && !strings.Contains(g.statusBar.Text, "no active runs") {
 		t.Errorf("status bar = %q", g.statusBar.Text)

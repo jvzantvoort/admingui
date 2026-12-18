@@ -3,6 +3,7 @@ package assets_test
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -41,7 +42,8 @@ func runLib(t *testing.T, script string, files bool, env ...string) libRun {
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()
 	r := libRun{dir: dir, stdout: out.String(), stderr: errb.String()}
-	if ee, ok := err.(*exec.ExitError); ok {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
 		r.code = ee.ExitCode()
 	} else if err != nil {
 		t.Fatal(err)
@@ -271,7 +273,9 @@ func TestLibJSONRoundTrip(t *testing.T) {
 	}
 	dir := t.TempDir()
 	lib := filepath.Join(dir, "admingui.sh")
-	os.WriteFile(lib, assets.Lib(), 0o644)
+	if err := os.WriteFile(lib, assets.Lib(), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command("/bin/bash", "-c", `. "$1"; shift; for s; do __ag_json "$s"; printf '%s\n' "$__ag_j"; done`, "x", lib)
 	cmd.Args = append(cmd.Args, inputs...)
 	cmd.Env = []string{"LC_ALL=C.UTF-8"}

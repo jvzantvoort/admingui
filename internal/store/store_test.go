@@ -81,7 +81,9 @@ func self(t *testing.T) *runner.Process {
 	s := string(b)
 	fields := strings.Fields(s[strings.LastIndexByte(s, ')')+1:])
 	var ticks uint64
-	fmt.Sscan(fields[19], &ticks)
+	if _, err := fmt.Sscan(fields[19], &ticks); err != nil {
+		t.Fatal(err)
+	}
 	return &runner.Process{PID: os.Getpid(), StartTicks: ticks}
 }
 

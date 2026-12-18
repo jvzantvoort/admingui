@@ -238,7 +238,9 @@ func (g *gui) checkActive() {
 		if errors.Is(err, os.ErrNotExist) {
 			// The run directory is gone: let a sync drop the row.
 			if p, ok := g.ws.Project(r.Project); ok && p.Project != nil {
-				g.db.SyncTask(p.Project, r.Task)
+				if err := g.db.SyncTask(p.Project, r.Task); err != nil {
+					fyne.LogError("syncing the run index", err)
+				}
 			}
 			delete(g.active, r.RunID)
 			changed[r.Project] = true
