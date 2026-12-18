@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -329,17 +330,58 @@ func TestKillAfterGrace(t *testing.T) {
 	}
 }
 
-func TestBackgroundProcessHoldingOutput(t *testing.T) {
+// Background processes are stopped when the task ends, including ones that left the
+// process group (setsid) or were orphaned (double fork), and ones that ignore SIGTERM.
+func TestLeftoversAreStopped(t *testing.T) {
 	e := newEnv(t)
 	start := time.Now()
-	r := e.start(e.task("bg", "sleep 30 & echo done"), nil)
+	r := e.start(e.task("bg", `
+d=$ADMINGUI_ARTIFACT_DIR
+sleep 300 & echo $! >"$d/plain"
+setsid sleep 301 </dev/null >/dev/null 2>&1 & echo $! >"$d/setsid"
+( ( sleep 302 & echo $! >"$d/orphan" ) & )
+bash -c 'trap "" TERM; echo $$ >"$1/stubborn"; while :; do sleep 0.1; done' x "$d" &
+sleep 0.3
+echo done`), nil)
 	m := e.wait(r)
 	checkState(t, m, StateSuccess, 0)
-	if time.Since(start) > drainWait+5*time.Second {
-		t.Errorf("took %s", time.Since(start))
+	// Grace is 500 ms: SIGTERM, then SIGKILL for the stubborn one.
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("took %s", d)
 	}
-	if !strings.Contains(consoleText(t, r, "admingui"), "background") {
-		t.Errorf("no note about background output")
+	for _, name := range []string{"plain", "setsid", "orphan", "stubborn"} {
+		b, err := os.ReadFile(filepath.Join(m.ArtifactDir, name))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+		if pid <= 0 {
+			t.Errorf("%s: bad pid %q", name, b)
+			continue
+		}
+		if err := syscall.Kill(pid, 0); err == nil {
+			t.Errorf("%s (pid %d) is still running", name, pid)
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+	}
+	notes := consoleText(t, r, "admingui")
+	if !strings.Contains(notes, "background processes running") || !strings.Contains(notes, "killing them") {
+		t.Errorf("notes = %q", notes)
+	}
+}
+
+// A task without leftovers ends without notes and without delay.
+func TestNoLeftovers(t *testing.T) {
+	e := newEnv(t)
+	start := time.Now()
+	r := e.start(e.task("clean", "sleep 0.1; echo done"), nil)
+	checkState(t, e.wait(r), StateSuccess, 0)
+	if notes := consoleText(t, r, "admingui"); notes != "" {
+		t.Errorf("notes = %q", notes)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("took %s", d)
 	}
 }
 

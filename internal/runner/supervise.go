@@ -25,8 +25,8 @@ func LauncherScript() string { return launcherScript }
 // Exit codes the launcher uses for its own failures.
 const exitLauncherFailed = 125
 
-// drainWait is how long output is still read after the task exits, for background
-// processes that inherited stdout/stderr.
+// drainWait is how long output is still read after the task and its leftovers have
+// been stopped, for processes outside the task's tree that hold stdout/stderr.
 const drainWait = 2 * time.Second
 
 // consoleRecord is one line of console.jsonl.
@@ -101,6 +101,10 @@ func Supervise(runDir string) error {
 	}
 	defer cf.Close()
 	con := &console{f: cf}
+	// Adopt the task's orphans, so that none outlive the run (leftovers.go).
+	if err := becomeSubreaper(); err != nil {
+		con.notef("cannot track background processes that leave the task's process group: %v", err)
+	}
 
 	finish := func(state State, exitCode *int, msg string) error {
 		ended := time.Now().UTC()
@@ -188,13 +192,15 @@ loop:
 		}
 	}
 
-	// Read what is left; give up on pipes held open by background processes.
+	// Stop what the task left running, then read what is left of the output. A process
+	// that escaped (started through systemd-run, say) may still hold the pipes.
+	stopLeftovers(con, self.PID, m.TaskPGID, time.Duration(m.GraceMS)*time.Millisecond)
 	drained := make(chan struct{})
 	go func() { readers.Wait(); close(drained) }()
 	select {
 	case <-drained:
 	case <-time.After(drainWait):
-		con.notef("output still open after the task exited (background processes?); no longer reading it")
+		con.notef("output still open after the task and its background processes were stopped; no longer reading it")
 		outR.Close()
 		errR.Close()
 		<-drained

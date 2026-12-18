@@ -428,9 +428,17 @@ was killed. 125 means the launcher could not prepare the task (for example, an u
 environment file). `admingui run --wait` exits with the task's status, or 130 for a
 cancelled run.
 
-**Leftover output:** after the task's main process exits, the supervisor reads its output
-for 2 more seconds. Background processes that still hold stdout/stderr open after that
-are noted in `console.jsonl`. They are not killed.
+**Leftover processes:** when the task's main process exits, the supervisor stops
+everything the task left running, so no run outlives its record. The supervisor is a
+child subreaper (`prctl(PR_SET_CHILD_SUBREAPER)`), so orphaned descendants are
+re-parented to it rather than to init, including processes that called `setsid` or
+double-forked. It finds them by walking `/proc` from its own PID, adds any remaining
+members of the task's process group, sends them SIGTERM, and sends SIGKILL to whatever
+is left after the grace period. It then reaps them. The stopped processes are listed in
+`console.jsonl`; the run's state and exit code are unchanged. A task that must leave
+something running should hand it to the service manager (`systemd-run --user …`), which
+starts it outside the task's tree. Output is still read for 2 more seconds after this,
+for such processes that inherited stdout/stderr.
 
 The overall run state comes from the **exit code**. If the task exits 0 but `status.json`
 has a `FAILED` stage, the run is shown as SUCCESS with a warning badge.
@@ -820,3 +828,5 @@ dependency less. Logs are tailed by byte offset, so each poll reads only new dat
    after the env file is sourced, so they win over it.
 7. **Environment file:** a real bash file. The GUI parses it statically to find the `PROJ*`
    directories; the launcher sources it before every task (§4.2, §7.2).
+8. **Leftover background processes:** stopped when the task ends (§7.4), with SIGTERM,
+   then SIGKILL after the grace period. Decided 2026-12-18.
