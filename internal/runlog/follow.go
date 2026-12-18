@@ -14,6 +14,10 @@ const (
 	ConsoleFile = "console.jsonl"
 )
 
+// maxReadPerPoll caps how much of each file one Poll reads, so a large log is loaded
+// over several polls and a caller on a UI thread stays responsive.
+const maxReadPerPoll = 4 << 20
+
 // Follower reads new records from a run's logging.jsonl and console.jsonl.
 type Follower struct {
 	// TraceID is given to records without a trace ID: normally the run's trace ID.
@@ -28,8 +32,8 @@ type Follower struct {
 func NewFollower(runDir, traceID string) *Follower {
 	return &Follower{
 		TraceID: traceID,
-		log:     watch.Tailer{Path: filepath.Join(runDir, LogFile)},
-		console: watch.Tailer{Path: filepath.Join(runDir, ConsoleFile)},
+		log:     watch.Tailer{Path: filepath.Join(runDir, LogFile), MaxRead: maxReadPerPoll},
+		console: watch.Tailer{Path: filepath.Join(runDir, ConsoleFile), MaxRead: maxReadPerPoll},
 	}
 }
 
@@ -94,6 +98,7 @@ func (f *Follower) records(logLines, consoleLines []string, observed time.Time) 
 // ReadAll reads every record of a finished run, ordered by time.
 func ReadAll(runDir, traceID string) ([]Record, error) {
 	f := NewFollower(runDir, traceID)
+	f.log.MaxRead, f.console.MaxRead = 0, 0
 	recs, err := f.Poll()
 	if err != nil {
 		return nil, err

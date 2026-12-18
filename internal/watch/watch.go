@@ -21,6 +21,9 @@ const MaxLineLength = 1 << 20
 // set is ready to use. A Tailer is not safe for concurrent use.
 type Tailer struct {
 	Path string
+	// MaxRead caps the bytes read per Poll (0: no cap), so that a large file is
+	// consumed over several polls instead of in one long read.
+	MaxRead int64
 
 	offset  int64
 	partial []byte
@@ -56,7 +59,11 @@ func (t *Tailer) Poll() ([]string, error) {
 	if _, err := f.Seek(t.offset, io.SeekStart); err != nil {
 		return nil, err
 	}
-	data, err := io.ReadAll(io.LimitReader(f, fi.Size()-t.offset))
+	n := fi.Size() - t.offset
+	if t.MaxRead > 0 && n > t.MaxRead {
+		n = t.MaxRead
+	}
+	data, err := io.ReadAll(io.LimitReader(f, n))
 	if err != nil {
 		return nil, err
 	}

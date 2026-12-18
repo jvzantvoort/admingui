@@ -137,3 +137,16 @@ func mustStat(t *testing.T, path string) os.FileInfo {
 	}
 	return fi
 }
+
+func TestTailerMaxRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log")
+	appendTo(t, path, "aaaa\nbbbb\ncccc\n")
+	tl := &Tailer{Path: path, MaxRead: 7}
+	var got []string
+	for range 5 {
+		got = append(got, poll(t, tl))
+	}
+	if strings.Join(got, ";") != "aaaa;bbbb;cccc;;" {
+		t.Errorf("got %q", got)
+	}
+}

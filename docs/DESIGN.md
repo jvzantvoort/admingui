@@ -659,6 +659,7 @@ internal/runlog/         log record model, lenient parser, file tailer
 internal/status/         status model, reader, structural validation
 internal/store/          SQLite index, migrations
 internal/watch/          polling file watcher (offset tailing, mtime/size checks)
+internal/workspace/      loads config, all projects and tasks; keeps load errors per entry
 internal/ui/             Fyne app: windows, widgets, view models
 assets/                  embedded schemas, shell lib, examples (go:embed)
 ```
@@ -722,10 +723,29 @@ dependency less. Logs are tailed by byte offset, so each poll reads only new dat
     spec, which lists Logging, Status and History.)
 - **Following the active run:** when a task is selected and a run of it starts (from this
   GUI or the CLI), the panel switches to that run, unless the user has pinned an older run.
-- **Threading:** all widget updates from watcher goroutines go through `fyne.Do`
-  (Fyne ≥ 2.6).
+- **Threading:** a ticker goroutine schedules a tick on the Fyne thread with
+  `fyne.DoAndWait`; the tick polls the visible run (every 250 ms) and the index's
+  active runs (every 2 s). The tick does the file I/O itself: stats, and the bytes
+  appended since the last poll, capped at 4 MiB per file per tick so that opening a
+  large log does not freeze the window. Run starts, which wait for the supervisor,
+  happen on a goroutine and report back through `fyne.Do`.
 - **Notifications:** a desktop notification (`fyne.App.SendNotification`) when a
   background run finishes.
+- **Broken configuration** is shown, not hidden: a project or task that fails to load
+  appears in the tree with a warning icon, and selecting it shows the error.
+
+**As built (v1):** differences from the sketch above:
+
+- The log line details (attributes, resource, trace and span IDs) appear in a pane under
+  the list for the selected line, rather than in an expanding row.
+- **Follow** is a checkbox. Fyne 2.8's `List` has no scroll callback, so scrolling up
+  does not turn it off.
+- History's action is **Use these parameters**: it fills the form (secrets excepted,
+  as they are not stored) and the user presses Run. It does not start a run by itself.
+- The Status tab is always present; for a task without stages it says so.
+- The run line has **Show latest run** when an older run is pinned from History.
+- No settings dialog yet: the theme and limits come from `config.yaml`, and the reload
+  button re-reads the configuration.
 
 ---
 
