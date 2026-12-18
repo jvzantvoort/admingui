@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jvzantvoort/admingui/schemas/settings.schema.json",
+  "title": "admingui project settings (settings.cfg, YAML)",
+  "type": "object",
+  "properties": {
+    "display_name": { "type": "string" },
+    "description": { "type": "string" },
+    "artifacts": { "type": "string", "description": "Overrides PROJ_ARTIFACT_DIR. ~ and ${VAR} are expanded." },
+    "cache": { "type": "string", "description": "Overrides PROJ_CACHE_DIR. ~ and ${VAR} are expanded." },
+    "env": {
+      "type": "array",
+      "description": "NAME=value entries, passed literally. A list, not a map, so names keep their case.",
+      "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*=" }
+    }
+  }
+}

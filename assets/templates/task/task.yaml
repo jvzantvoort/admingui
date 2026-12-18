@@ -1,0 +1,17 @@
+# Task definition: see TASK_CONTRACT.md, or "admingui schema task" for every field.
+name: {{.Name}}
+description: Describe what this task does.
+command: ./run.sh                # run with /bin/bash -c in this directory
+# timeout: 30m
+# concurrency: single            # single (default) or parallel
+# env:
+#   - FORMAT=pdf
+stages:                          # shown as PENDING until the task starts them
+  - { id: prepare, name: Prepare }
+  - { id: work,    name: Do the work }
+parameters:
+  - name: TARGET                 # available to run.sh as $TARGET
+    label: Target
+    type: string                 # string, int, bool, choice, path or secret
+    default: world
+    description: What to work on.

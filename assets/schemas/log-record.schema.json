@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jvzantvoort/admingui/schemas/log-record.schema.json",
+  "title": "admingui log record (one line of logging.jsonl)",
+  "description": "Flattened OTLP log data model. Only body is required; readers also accept aliases (msg, message, level, ts, timestamp).",
+  "type": "object",
+  "required": ["body"],
+  "properties": {
+    "time": { "type": "string", "format": "date-time" },
+    "severity_text": {
+      "type": "string",
+      "examples": ["TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"]
+    },
+    "severity_number": { "type": "integer", "minimum": 0, "maximum": 24 },
+    "body": {},
+    "trace_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "span_id": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+    "parent_span_id": { "type": "string", "pattern": "^([0-9a-f]{16})?$" },
+    "stage": { "type": "string" },
+    "attributes": { "type": "object" },
+    "resource": { "type": "object" }
+  }
+}

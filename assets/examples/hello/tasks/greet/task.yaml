@@ -1,0 +1,29 @@
+name: Greet someone
+description: Writes a greeting in the chosen language and keeps it as an artifact.
+command: ./run.sh
+timeout: 5m
+stages:
+  - { id: prepare, name: Prepare }
+  - { id: greet,   name: Write the greeting }
+  - { id: archive, name: Archive }
+parameters:
+  - name: WHO
+    label: Name
+    type: string
+    default: world
+    required: true
+    pattern: '^[A-Za-z][A-Za-z .-]*$'
+    description: Who to greet.
+  - name: LANGUAGE
+    label: Language
+    type: choice
+    choices: [english, dutch, french]
+    default: english
+  - name: TIMES
+    label: Times
+    type: int
+    default: "3"
+    description: How many greetings (1-20).
+  - name: SKIP_ARCHIVE
+    label: Skip archiving
+    type: bool

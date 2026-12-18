@@ -1,0 +1,14 @@
+name: Countdown
+description: Counts down slowly. Try Stop, closing admingui while it runs, or letting it fail.
+command: ./run.sh
+timeout: 10m
+parameters:
+  - name: SECONDS_LEFT
+    label: Seconds
+    type: int
+    default: "30"
+  - name: FAIL_AT
+    label: Fail at
+    type: int
+    default: "-1"
+    description: Fail when the countdown reaches this number (-1 never fails).
