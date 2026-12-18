@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -100,14 +101,24 @@ func leftovers(self, pgid int) []procInfo {
 	return out
 }
 
-// reapChildren collects exited children (adopted orphans) without blocking. It must
-// only run after the task's own process has been waited for.
-func reapChildren() {
+// reapChildren collects exited children (adopted orphans) without blocking, and reports
+// whether any children remain. It must only run after the task's own process has been
+// waited for. A killed child stays a zombie until it is collected; if the supervisor
+// exited first, the zombie would pass to init, and in a container whose PID 1 does not
+// collect zombies it would stay there.
+func reapChildren() (remaining bool) {
 	for {
 		var ws syscall.WaitStatus
 		pid, err := syscall.Wait4(-1, &ws, syscall.WNOHANG, nil)
-		if pid <= 0 || err != nil {
-			return
+		switch {
+		case pid > 0:
+			continue // collected one; look for more
+		case errors.Is(err, syscall.EINTR):
+			continue
+		case pid == 0:
+			return true // children that have not exited (yet)
+		default:
+			return false // ECHILD: no children left
 		}
 	}
 }
@@ -143,12 +154,12 @@ func stopLeftovers(con *console, self, pgid int, grace time.Duration) {
 		}
 	}
 	// waitGone polls until no leftovers remain (re-scanning, as a dying process's
-	// children are re-parented to us) or the deadline passes.
+	// children are re-parented to us) and all of them have been collected, or the
+	// deadline passes.
 	waitGone := func(d time.Duration) bool {
 		deadline := time.Now().Add(d)
 		for {
-			reapChildren()
-			if len(leftovers(self, pgid)) == 0 {
+			if !reapChildren() && len(leftovers(self, pgid)) == 0 {
 				return true
 			}
 			if time.Now().After(deadline) {
