@@ -1,0 +1,25 @@
+name: Run a command (Python)
+description: >-
+  Runs a command and logs each line it prints through Python's logging module (stdout
+  as INFO, stderr as WARN), and keeps the output as an artifact. Shows the
+  admingui_logging module, which any Python task can copy.
+command: exec python3 run.py
+env:
+  - PYTHONDONTWRITEBYTECODE=1 # no __pycache__ in the task directory
+timeout: 30m
+stages:
+  - { id: prepare, name: Prepare }
+  - { id: run,     name: Run the command }
+  - { id: report,  name: Report }
+parameters:
+  - name: COMMAND
+    label: Command
+    type: string
+    default: df -h
+    required: true
+    description: >-
+      The command and its arguments, split as a shell would (quotes work), but not run
+      by a shell; for pipes or redirection use sh -c '...'.
+  - name: VERBOSE
+    label: Debug logging
+    type: bool
