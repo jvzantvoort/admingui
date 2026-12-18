@@ -9,9 +9,9 @@
     "artifacts": { "type": "string", "description": "Overrides PROJ_ARTIFACT_DIR. ~ and ${VAR} are expanded." },
     "cache": { "type": "string", "description": "Overrides PROJ_CACHE_DIR. ~ and ${VAR} are expanded." },
     "env": {
-      "type": "object",
-      "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
-      "additionalProperties": { "type": ["string", "number", "boolean"] }
+      "type": "array",
+      "description": "NAME=value entries, passed literally. A list, not a map, so names keep their case.",
+      "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*=" }
     }
   }
 }

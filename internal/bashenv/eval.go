@@ -53,7 +53,7 @@ func (e *evaluator) writable(name string, line int) bool {
 		e.warnf(line, "%s is readonly: this assignment fails", name)
 		return false
 	case readonlyMaybe:
-		e.vars[name] = Var{Name: name, Line: line, Reason: fmt.Sprintf("assigned while %s may be readonly (line %d)", name, line)}
+		e.vars[name] = Var{Name: name, Line: line, Reason: fmt.Sprintf("assigned while %s may be readonly", name)}
 		return false
 	}
 	return true
@@ -179,7 +179,7 @@ func (e *evaluator) declare(builtin string, args []word, ctx execContext, line i
 		name, appendMode, value, ok := splitAssignment(a)
 		if !ok {
 			if elem, isElem := arrayElementName(a); isElem {
-				todo = append(todo, pending{name: elem, reason: fmt.Sprintf("array element assignment (line %d)", line)})
+				todo = append(todo, pending{name: elem, reason: "array element assignment"})
 				continue
 			}
 			// A quoted "NAME=value" is still an assignment after expansion.
@@ -192,9 +192,9 @@ func (e *evaluator) declare(builtin string, args []word, ctx execContext, line i
 		v, vok, reason := e.expand(value, tildeAssign, ctx, line)
 		switch {
 		case unsupportedFlags != "":
-			todo = append(todo, pending{name: name, reason: fmt.Sprintf("%s -%s cannot be evaluated statically (line %d)", builtin, unsupportedFlags, line)})
+			todo = append(todo, pending{name: name, reason: fmt.Sprintf("%s -%s cannot be evaluated statically", builtin, unsupportedFlags)})
 		case !vok:
-			todo = append(todo, pending{name: name, reason: fmt.Sprintf("%s (line %d)", reason, line)})
+			todo = append(todo, pending{name: name, reason: reason})
 		default:
 			todo = append(todo, pending{name: name, appendMod: appendMode, value: v, ok: true})
 		}
@@ -241,7 +241,7 @@ func (e *evaluator) unset(args []word, ctx execContext, line int) {
 
 func (e *evaluator) assignWord(w word, ctx execContext, line int) {
 	if elem, ok := arrayElementName(w); ok {
-		e.setUnresolved(elem, line, fmt.Sprintf("array element assignment (line %d)", line))
+		e.setUnresolved(elem, line, "array element assignment")
 		return
 	}
 	name, appendMode, value, _ := splitAssignment(w)
@@ -254,7 +254,7 @@ func (e *evaluator) assign(name string, appendMode bool, value []part, ctx execC
 	case ctx.kind == ctxConditional:
 		e.setUnresolved(name, line, ctx.reason)
 	case !ok:
-		e.setUnresolved(name, line, fmt.Sprintf("%s (line %d)", reason, line))
+		e.setUnresolved(name, line, reason)
 	default:
 		e.setValue(name, appendMode, v, line)
 	}
@@ -312,7 +312,7 @@ func (e *evaluator) expand(parts []part, mode tildeMode, ctx execContext, line i
 					} else if home, set := e.vars["HOME"]; !set {
 						fail("uses ~ while HOME is unset")
 					} else if !home.Resolved {
-						fail("uses ~, but HOME is unresolved: " + home.Reason)
+						fail(fmt.Sprintf("uses ~ with HOME from line %d: %s", home.Line, home.Reason))
 					} else {
 						sb.WriteString(home.Value)
 					}
@@ -344,7 +344,7 @@ func (e *evaluator) expand(parts []part, mode tildeMode, ctx execContext, line i
 func (e *evaluator) expandParam(p part, ctx execContext, line int) (string, bool, string) {
 	v, set := e.vars[p.text]
 	if set && !v.Resolved {
-		return "", false, fmt.Sprintf("uses $%s, which is unresolved: %s", p.text, v.Reason)
+		return "", false, fmt.Sprintf("uses $%s (line %d): %s", p.text, v.Line, v.Reason)
 	}
 	var use bool // whether the word after the operator is used
 	switch p.op {
@@ -386,7 +386,7 @@ func (e *evaluator) expandParam(p part, ctx execContext, line int) (string, bool
 		case ok:
 			e.setResolved(p.text, val, line)
 		default:
-			e.setUnresolved(p.text, line, fmt.Sprintf("%s (line %d)", reason, line))
+			e.setUnresolved(p.text, line, reason)
 		}
 		return val, ok, reason
 	}

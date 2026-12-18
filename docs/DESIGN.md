@@ -187,10 +187,19 @@ description: Monthly billing jobs
 artifacts: ~/Reports/billing      # overrides PROJ_ARTIFACT_DIR
 cache: /var/tmp/admingui/billing  # overrides PROJ_CACHE_DIR
 env:                              # extra variables for every task in the project
-  REGION: eu-west-1
+  - REGION=eu-west-1
 ```
 
-`~` and `${VAR}` are expanded in path values.
+In `artifacts` and `cache`, `~` and `${VAR}` are expanded against the environment produced
+by the environment file. Using a variable the parser cannot resolve is a configuration
+error. `env` values are passed literally.
+
+**Decision:** `env` is a list of `NAME=value` strings, not a map, because Viper lowercases
+map keys (`REGION` would become `region`). The list form also keeps the order.
+
+If `settings.cfg` sets `artifacts` or `cache`, the environment file's value for that
+directory is not used. It may then be unresolvable without causing an error, because the
+launcher re-asserts the settings value after sourcing.
 
 ---
 
@@ -207,8 +216,8 @@ command: ./run.sh "$REPORT_MONTH"  # run as: <shell> -c '<command>'
 workdir: .                       # relative to the task dir; default task dir
 timeout: 30m                     # optional; Go duration
 concurrency: single              # single (default) | parallel
-env:                             # task-level static env
-  FORMAT: pdf
+env:                             # task-level static env, NAME=value (see §4.3)
+  - FORMAT=pdf
 stages:                          # optional: pre-declared stages, shown as PENDING at start
   - { id: fetch,  name: Fetch data }
   - { id: build,  name: Build report }

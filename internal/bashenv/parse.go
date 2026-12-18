@@ -207,13 +207,13 @@ func (p *parser) finish(sep string) {
 		if c.inFunction {
 			what = "inside a function"
 		}
-		ctx = execContext{kind: ctxConditional, reason: fmt.Sprintf("assigned %s (line %d)", what, c.line), inFunction: c.inFunction, inBlock: true}
+		ctx = execContext{kind: ctxConditional, reason: "assigned " + what, inFunction: c.inFunction, inBlock: true}
 	case sep == "|" || sep == "|&" || sep == "&" || p.inPipe:
 		ctx = execContext{kind: ctxNoEffect}
 	case p.condLine > 0:
-		ctx = execContext{kind: ctxConditional, reason: fmt.Sprintf("assigned conditionally after && or || (line %d)", p.condLine)}
+		ctx = execContext{kind: ctxConditional, reason: fmt.Sprintf("assigned conditionally, after && or || on line %d", p.condLine)}
 	case p.eval.condReturnLine > 0:
-		ctx = execContext{kind: ctxConditional, reason: fmt.Sprintf("assigned after a conditional return or exit (line %d)", p.eval.condReturnLine)}
+		ctx = execContext{kind: ctxConditional, reason: fmt.Sprintf("assigned after the conditional return or exit on line %d", p.eval.condReturnLine)}
 	}
 	p.eval.exec(c, ctx)
 }

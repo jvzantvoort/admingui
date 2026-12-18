@@ -11,7 +11,11 @@ import (
 	"strings"
 
 	"github.com/jvzantvoort/admingui/assets"
+	"github.com/jvzantvoort/admingui/internal/bashenv"
+	"github.com/jvzantvoort/admingui/internal/config"
+	"github.com/jvzantvoort/admingui/internal/project"
 	"github.com/jvzantvoort/admingui/internal/ui"
+	"github.com/jvzantvoort/admingui/internal/xdg"
 )
 
 // version is set at build time: -ldflags "-X main.version=…".
@@ -30,7 +34,7 @@ func commands() []command {
 		{"run", "<project> <task> [-p KEY=VAL]...", "start a task run in the background", notImplemented},
 		{"supervise", "--run-dir <dir>", "supervise one run (started by admingui itself)", notImplemented},
 		{"reindex", "", "rebuild the run index from the run directories", notImplemented},
-		{"validate", "<project> [task]", "validate project and task definitions", notImplemented},
+		{"validate", "[project [task]]", "check projects (all by default) and show what they resolve to", validateCmd},
 		{"schema", "[name]", "list the shipped JSON Schemas, or print one", schemaCmd},
 		{"init-task", "<project> <task>", "scaffold a new task directory", notImplemented},
 		{"version", "", "print the version", func([]string) error { fmt.Println(version); return nil }},
@@ -96,4 +100,94 @@ func schemaCmd(args []string) error {
 	default:
 		return errors.New("expected at most one schema name")
 	}
+}
+
+func validateCmd(args []string) error {
+	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 2 {
+		return errors.New("usage: admingui validate [project [task]]")
+	}
+	if fs.NArg() == 2 {
+		return fmt.Errorf("task validation: %w", errNotImplemented)
+	}
+	dirs, err := xdg.Resolve()
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Load(dirs, os.Getenv)
+	if err != nil {
+		return err
+	}
+	for _, w := range cfg.Warnings {
+		fmt.Println("warning:", w)
+	}
+	refs := cfg.Projects
+	if fs.NArg() == 1 {
+		refs = nil
+		for _, r := range cfg.Projects {
+			if r.Name == fs.Arg(0) {
+				refs = append(refs, r)
+			}
+		}
+		if refs == nil {
+			return fmt.Errorf("unknown project %q (looked in %s and %s)", fs.Arg(0), dirs.Config, dirs.GlobalConfigPath())
+		}
+	}
+	if len(refs) == 0 {
+		fmt.Printf("no projects found (looked in %s and %s)\n", dirs.Config, dirs.GlobalConfigPath())
+		return nil
+	}
+
+	environ := bashenv.EnvironMap(os.Environ())
+	failed := 0
+	for i, ref := range refs {
+		if i > 0 {
+			fmt.Println()
+		}
+		if !printProject(ref, dirs, environ) {
+			failed++
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d projects have errors", failed, len(refs))
+	}
+	return nil
+}
+
+// printProject loads one project and prints what it resolves to. It reports success.
+func printProject(ref config.ProjectRef, dirs xdg.Dirs, environ map[string]string) bool {
+	row := func(k, v string) { fmt.Printf("  %-18s %s\n", k, v) }
+	envFile := ref.EnvironmentFile
+	if envFile == "" {
+		envFile = "(none)"
+	}
+	p, err := project.Load(ref, dirs, environ)
+	if err != nil {
+		fmt.Printf("%s: ERROR\n", ref.Name)
+		row("environment_file", envFile)
+		row("configuration", ref.ConfigurationFile)
+		row("error", err.Error())
+		return false
+	}
+	fmt.Printf("%s: ok", p.Name)
+	if p.DisplayName != p.Name {
+		fmt.Printf(" (%s)", p.DisplayName)
+	}
+	fmt.Println()
+	row("source", ref.Source)
+	row("environment_file", envFile)
+	row("configuration", p.ConfigurationFile)
+	for _, e := range p.DirEnv() {
+		row(e.Name, e.Value)
+	}
+	for _, e := range p.Env {
+		row("env", e.Name+"="+e.Value)
+	}
+	for _, w := range p.Warnings {
+		row("warning", w)
+	}
+	return true
 }

@@ -591,6 +591,9 @@ func (l *lexer) skipBacktick() error {
 func isNameStart(c byte) bool { return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 func isNameChar(c byte) bool  { return isNameStart(c) || c >= '0' && c <= '9' }
 
+// IsName reports whether s is a valid shell variable name.
+func IsName(s string) bool { return isName(s) }
+
 func isName(s string) bool {
 	if s == "" || !isNameStart(s[0]) {
 		return false
