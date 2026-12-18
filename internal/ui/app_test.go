@@ -467,4 +467,3 @@ func TestFormat(t *testing.T) {
 		t.Error(formatSize(2048))
 	}
 }
-

@@ -20,6 +20,7 @@ const (
 	ConsoleFile    = "console.jsonl"
 	StatusFile     = "status.json"
 	SupervisorFile = "supervisor.log"
+	LibFile        = "admingui.sh" // the helper library, for $ADMINGUI_LIB
 )
 
 // State is the overall state of a run (docs/DESIGN.md section 7.4).

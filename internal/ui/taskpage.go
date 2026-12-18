@@ -92,7 +92,7 @@ func newTaskPage(g *gui, p *workspace.Project, t *task.Task) *taskPage {
 	formScroll.SetMinSize(fyne.NewSize(0, min(pg.form.obj.MinSize().Height, 220)))
 	top = append(top, formScroll, widget.NewSeparator())
 
-	pg.runIcon = widget.NewIcon(iconNone)
+	pg.runIcon = widget.NewIcon(iconNone())
 	pg.runLabel = widget.NewLabel("No runs yet.")
 	pg.runError = widget.NewLabel("")
 	pg.runError.Importance = widget.DangerImportance
@@ -269,7 +269,7 @@ func (pg *taskPage) showRun(now time.Time) {
 		}
 	}
 	if r == nil {
-		pg.runIcon.SetResource(iconNone)
+		pg.runIcon.SetResource(iconNone())
 		pg.runLabel.Importance = widget.MediumImportance
 		pg.runLabel.SetText("No runs yet.")
 		vis(pg.stopBtn, false)
@@ -280,7 +280,7 @@ func (pg *taskPage) showRun(now time.Time) {
 	vis(pg.latestBtn, pg.pinned)
 	m := r.meta
 	if m == nil {
-		pg.runIcon.SetResource(iconBroken)
+		pg.runIcon.SetResource(iconBroken())
 		pg.runLabel.SetText(fmt.Sprintf("Run %s · cannot read run.json", short(r.id)))
 		vis(pg.stopBtn, false)
 		return

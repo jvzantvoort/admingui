@@ -31,8 +31,6 @@ import (
 // version is set at build time: -ldflags "-X main.version=…".
 var version = "dev"
 
-var errNotImplemented = errors.New("not implemented yet")
-
 type command struct {
 	name, args, help string
 	run              func(args []string) error
@@ -50,7 +48,10 @@ func commands() []command {
 		{"prune", "[--keep N] [--dry-run] [project [task]]", "delete old run directories (not artifacts)", pruneCmd},
 		{"validate", "[project [task]]", "check projects (all by default) and show what they resolve to", validateCmd},
 		{"schema", "[name]", "list the shipped JSON Schemas, or print one", schemaCmd},
-		{"init-task", "<project> <task>", "scaffold a new task directory", notImplemented},
+		{"init-task", "[--name NAME] <project> <task>", "create a task from the template", initTaskCmd},
+		{"init-example", "[name]", "install an example project (default: hello)", initExampleCmd},
+		{"lib", "", "print the bash helper library (for trying tasks by hand)", libCmd},
+		{"contract", "", "print the task contract (TASK_CONTRACT.md)", contractCmd},
 		{"version", "", "print the version", func([]string) error { fmt.Println(version); return nil }},
 	}
 }
@@ -98,11 +99,9 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "commands:")
 	for _, c := range commands() {
-		fmt.Fprintf(w, "  %-10s %-36s %s\n", c.name, c.args, c.help)
+		fmt.Fprintf(w, "  %-12s %-42s %s\n", c.name, c.args, c.help)
 	}
 }
-
-func notImplemented([]string) error { return errNotImplemented }
 
 func schemaCmd(args []string) error {
 	fs := flag.NewFlagSet("schema", flag.ContinueOnError)

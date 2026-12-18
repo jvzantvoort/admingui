@@ -21,12 +21,16 @@ Run `make help` for all targets and `admingui help` for the subcommands.
 
 ## For task authors
 
-The JSON Schemas for every file format (task definition, settings, log record, status,
-run metadata) are built into the binary:
+Everything a task author needs is built into the binary:
 
 ```sh
-admingui schema            # list them
-admingui schema status     # print one
+admingui init-example                  # install the example project "hello"
+admingui init-task <project> <task>    # create a task from the template
+admingui contract                      # the task contract: environment, files, exit status
+admingui lib                           # the bash helper library (tasks get it as $ADMINGUI_LIB)
+admingui schema [name]                 # JSON Schemas for every file format
+admingui validate <project> [task]     # check a project or task
 ```
 
-`make install` also installs them under `$PREFIX/share/admingui/schemas/`.
+`make install` also installs the schemas, the helper library, the examples and
+`TASK_CONTRACT.md` under `$PREFIX/share/admingui/`.

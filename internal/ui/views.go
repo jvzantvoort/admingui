@@ -53,7 +53,7 @@ func newStatusView() *statusView {
 		msg.Truncation = fyne.TextTruncateEllipsis
 		dur := monoLabel("")
 		dur.Alignment = fyne.TextAlignTrailing
-		return container.New(v.cols, container.NewCenter(widget.NewIcon(iconNone)), name, monoLabel(""), dur, msg)
+		return container.New(v.cols, container.NewCenter(widget.NewIcon(iconNone())), name, monoLabel(""), dur, msg)
 	}, func(id widget.ListItemID, o fyne.CanvasObject) {
 		if id >= len(v.stages) {
 			return
@@ -143,7 +143,7 @@ func newHistoryView(onOpen func(store.Run), onUseParams func(map[string]string))
 	v.list = widget.NewList(func() int { return len(v.runs) }, func() fyne.CanvasObject {
 		l := monoLabel("")
 		l.Truncation = fyne.TextTruncateEllipsis
-		return container.NewBorder(nil, nil, widget.NewIcon(iconNone), nil, l)
+		return container.NewBorder(nil, nil, widget.NewIcon(iconNone()), nil, l)
 	}, func(id widget.ListItemID, o fyne.CanvasObject) {
 		if id >= len(v.runs) {
 			return

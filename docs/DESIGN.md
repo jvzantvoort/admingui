@@ -364,6 +364,8 @@ The variables admingui provides:
 | `ADMINGUI_LOG_FILE`          | `<run dir>/logging.jsonl` |
 | `ADMINGUI_STATUS_FILE`       | `<run dir>/status.json` |
 | `ADMINGUI_ARTIFACT_DIR`      | per-run artifact dir (§7.3) |
+| `ADMINGUI_LIB`               | `<run dir>/admingui.sh`: the helper library (§8.3) |
+| `ADMINGUI_STAGES`            | the stage IDs declared in `task.yaml`, space-separated |
 | `TRACEPARENT`                | W3C trace context: `00-<run uuid hex>-<root span>-01` |
 | `OTEL_SERVICE_NAME`          | `<project>/<task>` |
 | `OTEL_RESOURCE_ATTRIBUTES`   | `admingui.project=…,admingui.task=…,admingui.run_id=…` |
@@ -501,9 +503,22 @@ late with an early time is not moved back into earlier output.
 
 ### 8.3 Helpers
 
-The build ships `share/admingui/lib/admingui.sh` (§11) with functions such as `log_info`,
-`log_warn`, `log_error`, `stage_start <id>`, `stage_end <id> <state>`, so that shell tasks
-never hand-craft JSON.
+The build ships `lib/admingui.sh` (§11) with `log_trace` … `log_fatal MESSAGE
+[KEY=VALUE]...`, `stage_start`, `stage_end`, `stage_skip`, `stage_message`,
+`stage_progress`, `set_message`, `set_progress`, `run_stage` and `die`, so that shell
+tasks never hand-craft JSON. The reference is in `TASK_CONTRACT.md` §8.
+
+**Decision:** every run gets the library of the admingui that started it, written to
+`<run dir>/admingui.sh` (about 8 KB) and passed as `$ADMINGUI_LIB`. Tasks then never
+depend on an installed copy or its version, and a binary run from the build directory
+works the same as an installed one. The installed copy is for trying scripts by hand.
+
+The library keeps the stage states in shell variables and rewrites the whole
+`status.json` atomically on every change. It starts the stages in `$ADMINGUI_STAGES` as
+PENDING, so that the file's stage list, which is authoritative once it exists, still
+shows the stages that have not started. Times come from `$EPOCHREALTIME` and the
+`printf %(…)T` builtin, so logging forks no processes. Outside admingui the log
+functions print to stderr and the status functions do nothing.
 
 ### 8.4 Console capture
 
@@ -630,12 +645,24 @@ share/admingui/
 ├── lib/
 │   └── admingui.sh               # bash helpers: log_*, stage_*, set_progress
 ├── examples/
-│   └── hello/                    # sample project with two tasks
+│   └── hello/                    # sample project: greet (stages, artifacts), countdown
 └── TASK_CONTRACT.md              # env vars, file formats, exit-code semantics
 ```
 
-`admingui schema <name>` prints any schema; `admingui init-task <project> <task>`
-scaffolds a task dir from the example.
+The binary carries all of it:
+
+- `admingui schema [name]` lists or prints the schemas;
+- `admingui lib` prints the helper library;
+- `admingui contract` prints `TASK_CONTRACT.md`;
+- `admingui init-example [name]` writes an example project to `~/.config/admingui/<name>`
+  and prints the `config.yaml` entry that would also use its environment file
+  (auto-discovered projects have none);
+- `admingui init-task [--name NAME] <project> <task>` writes `task.yaml` and an
+  executable `run.sh` from `assets/templates/task`, then loads the task to check it.
+
+Neither init command overwrites anything. The examples and the template are tested end
+to end: they are run by the real runner, and their output is checked against the
+schemas. The library is checked with shellcheck when that is installed.
 
 ---
 
@@ -646,7 +673,7 @@ scaffolds a task dir from the example.
 ```
 cmd/admingui/            main: GUI (default) and subcommands
                          run | cancel | logs | history | reindex | prune | supervise |
-                         validate | schema | init-task
+                         validate | schema | init-task | init-example | lib | contract
 internal/xdg/            XDG path resolution
 internal/config/         global config.yaml + project discovery (Viper)
 internal/bashenv/        static evaluation of bash environment files (§4.2)

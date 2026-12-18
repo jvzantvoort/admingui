@@ -426,7 +426,7 @@ func (g *gui) treeIsBranch(id widget.TreeNodeID) bool {
 }
 
 func (g *gui) treeCreate(bool) fyne.CanvasObject {
-	return container.NewHBox(widget.NewIcon(iconNone), widget.NewLabel("task name"))
+	return container.NewHBox(widget.NewIcon(iconNone()), widget.NewLabel("task name"))
 }
 
 func (g *gui) treeUpdate(id widget.TreeNodeID, _ bool, o fyne.CanvasObject) {
@@ -444,7 +444,7 @@ func (g *gui) treeUpdate(id widget.TreeNodeID, _ bool, o fyne.CanvasObject) {
 		label.TextStyle = fyne.TextStyle{Bold: true}
 		label.SetText(p.DisplayName())
 		if p.Err != nil {
-			icon.SetResource(iconBroken)
+			icon.SetResource(iconBroken())
 		} else {
 			icon.SetResource(theme.FolderIcon())
 		}
@@ -454,11 +454,11 @@ func (g *gui) treeUpdate(id widget.TreeNodeID, _ bool, o fyne.CanvasObject) {
 		if r, ok := g.latest[projectName][taskID]; ok {
 			icon.SetResource(runIcon(r.State))
 		} else {
-			icon.SetResource(iconNone)
+			icon.SetResource(iconNone())
 		}
 	case "x:":
 		label.SetText(taskID)
-		icon.SetResource(iconBroken)
+		icon.SetResource(iconBroken())
 	}
 }
 
@@ -512,8 +512,8 @@ func (g *gui) showWelcome() {
 	g.page = nil
 	text := "Select a task on the left."
 	if len(g.ws.Projects) == 0 {
-		text = fmt.Sprintf("No projects yet.\n\nCreate %s/<project>/settings.cfg and put tasks in %s/<project>/tasks/<task>/task.yaml, or register a project in %s. Then press the reload button.",
-			g.ws.Dirs.Config, g.ws.Dirs.Config, g.ws.Dirs.GlobalConfigPath())
+		text = fmt.Sprintf("No projects yet.\n\nTo try admingui with an example project, run \"admingui init-example\" in a terminal.\n\nOr create %s/<project>/settings.cfg and add tasks with \"admingui init-task <project> <task>\", or register a project in %s. Then press the reload button.",
+			g.ws.Dirs.Config, g.ws.Dirs.GlobalConfigPath())
 	}
 	l := widget.NewLabel(text)
 	l.Wrapping = fyne.TextWrapWord
@@ -526,7 +526,7 @@ func errorPage(title, msg string) fyne.CanvasObject {
 	body.Wrapping = fyne.TextWrapWord
 	body.Importance = widget.DangerImportance
 	body.Selectable = true
-	return container.NewPadded(container.NewVBox(container.NewHBox(widget.NewIcon(iconBroken), head), body))
+	return container.NewPadded(container.NewVBox(container.NewHBox(widget.NewIcon(iconBroken()), head), body))
 }
 
 func projectInfo(p *workspace.Project) fyne.CanvasObject {

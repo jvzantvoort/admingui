@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jvzantvoort/admingui/assets"
 	"github.com/jvzantvoort/admingui/internal/params"
 	"github.com/jvzantvoort/admingui/internal/project"
 	"github.com/jvzantvoort/admingui/internal/task"
@@ -100,6 +101,11 @@ func (s *Starter) Start(req Request) (*Run, error) {
 	}
 	// Create the log file so that it can be followed from the start.
 	if err := os.WriteFile(filepath.Join(run.Dir, LogFile), nil, 0o600); err != nil {
+		return nil, err
+	}
+	// Each run gets the helper library of the admingui that started it, so a task never
+	// depends on an installed copy or on its version.
+	if err := os.WriteFile(filepath.Join(run.Dir, LibFile), assets.Lib(), 0o644); err != nil {
 		return nil, err
 	}
 

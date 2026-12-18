@@ -79,6 +79,8 @@ func (r runEnv) environ(base []string) ([]string, error) {
 		{"ADMINGUI_LOG_FILE", r.dir + "/" + LogFile},
 		{"ADMINGUI_STATUS_FILE", r.dir + "/" + StatusFile},
 		{"ADMINGUI_ARTIFACT_DIR", r.artDir},
+		{"ADMINGUI_LIB", r.dir + "/" + LibFile},
+		{"ADMINGUI_STAGES", stageIDs(r.task)},
 		{"TRACEPARENT", tp},
 		{"OTEL_SERVICE_NAME", r.proj.Name + "/" + r.task.ID},
 		{"OTEL_RESOURCE_ATTRIBUTES", fmt.Sprintf("admingui.project=%s,admingui.task=%s,admingui.run_id=%s",
@@ -125,4 +127,13 @@ func (r runEnv) environ(base []string) ([]string, error) {
 		out = append(out, n+"="+launcher[n])
 	}
 	return out, nil
+}
+
+// stageIDs lists the task's declared stage IDs, space-separated, for the helper library.
+func stageIDs(t *task.Task) string {
+	ids := make([]string, len(t.Stages))
+	for i, st := range t.Stages {
+		ids[i] = st.ID
+	}
+	return strings.Join(ids, " ")
 }

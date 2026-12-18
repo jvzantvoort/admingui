@@ -14,31 +14,30 @@ import (
 	"github.com/jvzantvoort/admingui/internal/status"
 )
 
-// Icons, created once; themed resources follow the current theme.
-var (
-	iconRunning   = theme.NewPrimaryThemedResource(theme.MediaPlayIcon())
-	iconSuccess   = theme.NewSuccessThemedResource(theme.ConfirmIcon())
-	iconFailed    = theme.NewErrorThemedResource(theme.ErrorIcon())
-	iconCancelled = theme.NewWarningThemedResource(theme.MediaStopIcon())
-	iconBroken    = theme.NewWarningThemedResource(theme.WarningIcon())
-	iconNone      = theme.RadioButtonIcon()
-	iconSkipped   = theme.MediaSkipNextIcon()
-	iconUnknown   = theme.QuestionIcon()
-)
+// Icons. They are functions, not variables: the theme functions need a running Fyne
+// app, and this package is also linked into the command-line tool.
+func iconRunning() fyne.Resource   { return theme.NewPrimaryThemedResource(theme.MediaPlayIcon()) }
+func iconSuccess() fyne.Resource   { return theme.NewSuccessThemedResource(theme.ConfirmIcon()) }
+func iconFailed() fyne.Resource    { return theme.NewErrorThemedResource(theme.ErrorIcon()) }
+func iconCancelled() fyne.Resource { return theme.NewWarningThemedResource(theme.MediaStopIcon()) }
+func iconBroken() fyne.Resource    { return theme.NewWarningThemedResource(theme.WarningIcon()) }
+func iconNone() fyne.Resource      { return theme.RadioButtonIcon() }
+func iconSkipped() fyne.Resource   { return theme.MediaSkipNextIcon() }
+func iconUnknown() fyne.Resource   { return theme.QuestionIcon() }
 
 // runIcon is the icon for a run state; "" means no runs yet.
 func runIcon(s runner.State) fyne.Resource {
 	switch s {
 	case runner.StateQueued, runner.StateRunning:
-		return iconRunning
+		return iconRunning()
 	case runner.StateSuccess:
-		return iconSuccess
+		return iconSuccess()
 	case runner.StateFailed, runner.StateLost:
-		return iconFailed
+		return iconFailed()
 	case runner.StateCancelled:
-		return iconCancelled
+		return iconCancelled()
 	}
-	return iconNone
+	return iconNone()
 }
 
 func runImportance(s runner.State) widget.Importance {
@@ -58,17 +57,17 @@ func runImportance(s runner.State) widget.Importance {
 func stageIcon(s status.State) fyne.Resource {
 	switch s {
 	case status.Running:
-		return iconRunning
+		return iconRunning()
 	case status.Success:
-		return iconSuccess
+		return iconSuccess()
 	case status.Failed:
-		return iconFailed
+		return iconFailed()
 	case status.Skipped:
-		return iconSkipped
+		return iconSkipped()
 	case status.Unknown:
-		return iconUnknown
+		return iconUnknown()
 	}
-	return iconNone
+	return iconNone()
 }
 
 // severityImportance colours a log line: grey for trace and debug, amber for warnings,
