@@ -475,15 +475,28 @@ OTLP log data model, flattened.
 
 ### 8.2 Best-effort parsing
 
-The reader accepts common aliases so that existing loggers work unchanged:
+The reader accepts common aliases so that existing loggers work unchanged. The parser is
+tested against lines from slog, logrus, zap, pino, bunyan, Python's JSON logger, Elastic
+ECS and OTLP JSON.
 
-- time: `time`, `timestamp`, `ts`, `@timestamp` (RFC 3339 or Unix seconds/ms)
-- severity: `severity_text`, `level`, `lvl`, `severity` (case-insensitive)
-- body: `body`, `msg`, `message`
-- any other top-level keys are moved into `attributes`
+- time: `time`, `timestamp`, `ts`, `@timestamp`, `timeUnixNano`, `asctime`. Accepted forms
+  are RFC 3339 and similar layouts (a missing zone means local time) and Unix times in
+  seconds, ms, µs or ns. Integers are converted exactly, so nanoseconds survive.
+- severity: `severity_text`, `level`, `lvl`, `severity`, `levelname`, `log.level`
+  (case-insensitive names, including syslog names), or `severity_number`. A numeric
+  `level` is read as pino/bunyan (10…60), or otherwise as an OTLP number (1…24).
+- body: `body`, `msg`, `message`. A non-string body is shown as compact JSON, except an
+  OTLP `{"stringValue": …}`, which is unwrapped.
+- IDs: `trace_id`/`traceId`/`trace.id`, `span_id`/`spanId`. They are lower-cased; invalid
+  or all-zero IDs are dropped, and records without a trace ID get the run's.
+- Any other top-level keys are moved into `attributes`, unless `attributes` already has
+  that key.
 
-A line that is not JSON becomes `{severity: UNSPECIFIED, body: <line>}`. A partial last line
-is held back until its newline arrives.
+A line that is not a single JSON object becomes `{severity: UNSPECIFIED, body: <line>}`.
+A partial last line is held back until its newline arrives, or until the run ends.
+
+Records from the two files are merged by time within each poll. A record that arrives
+late with an early time is not moved back into earlier output.
 
 ### 8.3 Helpers
 
@@ -524,16 +537,26 @@ Tasks write `$ADMINGUI_STATUS_FILE` **atomically** (write `status.json.tmp`, the
 ```
 
 `state` ∈ `PENDING | RUNNING | FAILED | SUCCESS | UNKNOWN | SKIPPED`. Stage order is array
-order.
+order. Once `status.json` has stages, its list is authoritative. A stage without a `name`
+takes the name declared in `task.yaml`, or else its ID.
 
 **Schema handling:** the build ships a base `status.schema.json` (JSON Schema 2020-12). A
-task's `PROJDIR/tasks/<task>/status.schema` is optional; it normally `$ref`s the base schema
-and may constrain stage IDs or add fields.
+task's `PROJDIR/tasks/<task>/status.schema` is optional. It refers to the base schema by
+its `$id`, which resolves to the embedded copy with no network access, and may constrain
+stage IDs or add fields:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "https://github.com/jvzantvoort/admingui/schemas/status.schema.json",
+  "properties": { "stages": { "items": { "properties": { "id": { "enum": ["fetch", "build"] } } } } }
+}
+```
 
 **Decision:** admingui validates `status.json` against the built-in *structural* rules in
 Go, with no extra dependency. Full JSON Schema validation of per-task schemas runs only on
-demand (`admingui validate <project> <task>`). That needs one dependency (see §13, open
-question 2). Invalid or unreadable status never breaks the UI: the tab shows the last good
+demand: `admingui validate <project> <task>` compiles the task schema and checks the
+latest run's `status.json` against it. Invalid or unreadable status never breaks the UI: the tab shows the last good
 state and a warning.
 
 Before the first `status.json` appears, the Status tab shows the `stages:` from `task.yaml`

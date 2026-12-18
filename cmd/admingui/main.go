@@ -3,13 +3,12 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +18,9 @@ import (
 	"github.com/jvzantvoort/admingui/internal/config"
 	"github.com/jvzantvoort/admingui/internal/params"
 	"github.com/jvzantvoort/admingui/internal/project"
+	"github.com/jvzantvoort/admingui/internal/runlog"
 	"github.com/jvzantvoort/admingui/internal/runner"
+	"github.com/jvzantvoort/admingui/internal/status"
 	"github.com/jvzantvoort/admingui/internal/task"
 	"github.com/jvzantvoort/admingui/internal/ui"
 	"github.com/jvzantvoort/admingui/internal/xdg"
@@ -40,6 +41,7 @@ func commands() []command {
 		{"gui", "", "open the GUI (default)", func([]string) error { return ui.Run(ui.Options{Version: version}) }},
 		{"run", "[--wait] [-p KEY=VAL]... <project> <task>", "start a task run in the background", runCmd},
 		{"cancel", "<run dir>", "stop a running task", cancelCmd},
+		{"logs", "[-f] [--attrs] <run dir>", "show a run's log", logsCmd},
 		{"supervise", "--run-dir <dir>", "supervise one run (started by admingui itself)", superviseCmd},
 		{"reindex", "", "rebuild the run index from the run directories", notImplemented},
 		{"validate", "[project [task]]", "check projects (all by default) and show what they resolve to", validateCmd},
@@ -166,7 +168,7 @@ func validateCmd(args []string) error {
 			return err
 		}
 		printTask(t)
-		return nil
+		return checkStatusSchema(p, t)
 	}
 	failed := 0
 	for i, ref := range refs {
@@ -346,7 +348,7 @@ func runCmd(args []string) error {
 	if !*wait {
 		return nil
 	}
-	m, err := follow(r.Dir)
+	m, err := follow(r.Dir, logOptions(false))
 	if err != nil {
 		return err
 	}
@@ -367,50 +369,74 @@ func runCmd(args []string) error {
 	}
 }
 
-// follow prints console.jsonl as it grows until the run ends. Lines from stderr and
-// admingui go to stderr.
-func follow(runDir string) (*runner.Meta, error) {
-	var offset int64
-	var partial []byte
-	printNew := func() {
-		f, err := os.Open(runDir + "/" + runner.ConsoleFile)
-		if err != nil {
-			return
-		}
-		defer f.Close()
-		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			return
-		}
-		b, _ := io.ReadAll(f)
-		offset += int64(len(b))
-		partial = append(partial, b...)
-		for {
-			i := bytes.IndexByte(partial, '\n')
-			if i < 0 {
-				return
-			}
-			var rec struct{ Stream, Body string }
-			if json.Unmarshal(partial[:i], &rec) == nil {
-				switch rec.Stream {
-				case "stdout":
-					fmt.Println(rec.Body)
-				case "admingui":
-					fmt.Fprintln(os.Stderr, "admingui:", rec.Body)
-				default:
-					fmt.Fprintln(os.Stderr, rec.Body)
-				}
-			}
-			partial = partial[i+1:]
-		}
+// logOptions returns how to format records for this terminal.
+func logOptions(attrs bool) runlog.FormatOptions {
+	fi, err := os.Stdout.Stat()
+	tty := err == nil && fi.Mode()&os.ModeCharDevice != 0
+	return runlog.FormatOptions{Color: tty && os.Getenv("NO_COLOR") == "", Attributes: attrs}
+}
+
+func printRecords(recs []runlog.Record, o runlog.FormatOptions) {
+	for _, r := range recs {
+		fmt.Println(runlog.Format(r, o))
 	}
+}
+
+// traceIDOf returns the trace ID of a run directory's run, or "".
+func traceIDOf(runDir string) string {
+	id, err := runner.ParseRunID(filepath.Base(filepath.Clean(runDir)))
+	if err != nil {
+		return ""
+	}
+	return id.TraceID()
+}
+
+// follow prints a run's records as they arrive until the run ends.
+func follow(runDir string, o runlog.FormatOptions) (*runner.Meta, error) {
+	f := runlog.NewFollower(runDir, traceIDOf(runDir))
 	for {
-		m, err := runner.Inspect(runDir)
-		printNew()
-		if err != nil || m.State.Done() {
-			return m, err
+		m, err := runner.Inspect(runDir) // before Poll, so the final Poll sees everything
+		if err != nil {
+			return nil, err
+		}
+		recs, err := f.Poll()
+		if err != nil {
+			return nil, err
+		}
+		printRecords(recs, o)
+		if m.State.Done() {
+			printRecords(f.Flush(), o)
+			return m, nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+func logsCmd(args []string) error {
+	fs := flag.NewFlagSet("logs", flag.ContinueOnError)
+	follows := fs.Bool("f", false, "follow the log until the run ends")
+	attrs := fs.Bool("attrs", false, "show attributes")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New("usage: admingui logs [-f] [--attrs] <run dir>")
+	}
+	dir := fs.Arg(0)
+	o := logOptions(*attrs)
+	if *follows {
+		_, err := follow(dir, o)
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(dir, runner.MetaFile)); err != nil {
+		return fmt.Errorf("%s is not a run directory: %w", dir, err)
+	}
+	recs, err := runlog.ReadAll(dir, traceIDOf(dir))
+	if err != nil {
+		return err
+	}
+	printRecords(recs, o)
+	return nil
 }
 
 func cancelCmd(args []string) error {
@@ -430,4 +456,33 @@ func superviseCmd(args []string) error {
 		return errors.New("--run-dir is required")
 	}
 	return runner.Supervise(*dir)
+}
+
+// checkStatusSchema compiles the task's status.schema and checks the status.json of
+// the task's latest run that has one.
+func checkStatusSchema(p *project.Project, t *task.Task) error {
+	row := func(k, v string) { fmt.Printf("  %-14s %s\n", k, v) }
+	if t.StatusSchema != "" {
+		if _, err := status.CompileSchema(t.StatusSchema); err != nil {
+			return err
+		}
+		row("status schema", "compiles")
+	}
+	runs, err := runner.ListRuns(filepath.Join(p.CacheDir, t.ID))
+	if err != nil {
+		return err
+	}
+	for _, m := range runs {
+		path := filepath.Join(p.RunDir(t.ID, m.RunID), runner.StatusFile)
+		b, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		if err := status.ValidateAgainstSchema(b, t.StatusSchema); err != nil {
+			return fmt.Errorf("latest status file %s: %w", path, err)
+		}
+		row("latest status", "valid ("+path+")")
+		return nil
+	}
+	return nil
 }
