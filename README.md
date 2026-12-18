@@ -25,14 +25,48 @@ Run `make help` for all targets and `admingui help` for the subcommands.
 
 ## Installing a release
 
-Releases ship an RPM and a tarball for x86_64 and aarch64, built and tested on
-AlmaLinux 10 (RHEL 10). Both contain the X11 build (`admingui`) and the native Wayland
-build (`admingui-wayland`).
+The latest release is [v0.1.0](https://github.com/jvzantvoort/admingui/releases/tag/v0.1.0).
+It needs RHEL 10 or a compatible distribution (built and tested on AlmaLinux 10), on x86_64
+or aarch64, with an X11 or Wayland desktop.
+
+Install the RPM straight from the release; `dnf` installs the libraries it needs:
 
 ```sh
-sudo dnf install ./admingui-<version>-1.x86_64.rpm
-sha256sum -c SHA256SUMS --ignore-missing                              # checksums
-gh attestation verify admingui-<version>-1.x86_64.rpm -R jvzantvoort/admingui  # provenance
+sudo dnf install https://github.com/jvzantvoort/admingui/releases/download/v0.1.0/admingui-0.1.0-1.$(uname -m).rpm
+```
+
+This installs two builds, plus a desktop entry:
+
+- `admingui`: X11, and also works on Wayland through XWayland;
+- `admingui-wayland`: native Wayland.
+
+Run `admingui init-example` to install an example project, then start `admingui`. To
+upgrade later, install the newer RPM the same way. To uninstall, run
+`sudo dnf remove admingui`.
+
+### Verifying a download
+
+Each release has a `SHA256SUMS` file and a signed build provenance attestation for every
+file. The attestation shows that the file was built from the release's tag by this
+repository's release workflow.
+
+```sh
+gh release download v0.1.0 -R jvzantvoort/admingui -p "admingui-0.1.0-1.$(uname -m).rpm" -p SHA256SUMS
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify "admingui-0.1.0-1.$(uname -m).rpm" -R jvzantvoort/admingui
+sudo dnf install "./admingui-0.1.0-1.$(uname -m).rpm"
+```
+
+### Tarball
+
+The tarballs (`admingui-v0.1.0-linux-amd64.tar.gz`, `-arm64`) contain the same files
+under `usr/local`. Unlike the RPM, they don't pull in the runtime libraries, so install
+those first:
+
+```sh
+sudo dnf install libX11 libXcursor libXi libXinerama libXrandr libXxf86vm libglvnd-glx \
+  mesa-libGL libwayland-client libwayland-cursor libwayland-egl libxkbcommon
+sudo tar -xzf admingui-v0.1.0-linux-amd64.tar.gz -C /
 ```
 
 ## Development
