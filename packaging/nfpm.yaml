@@ -1,0 +1,43 @@
+# nfpm configuration for the RPM: "make rpm" stages the files in build/rpmroot.
+name: admingui
+arch: ${GOARCH}            # nfpm maps Go arch names: amd64 -> x86_64, arm64 -> aarch64
+platform: linux
+version: ${RPM_VERSION}
+version_schema: none       # the Makefile already made VERSION a valid RPM version
+release: 1
+section: admin
+maintainer: admingui maintainers <https://github.com/jvzantvoort/admingui/issues>
+description: |
+  DevOps task workbench: groups recurring tasks into projects, runs them in the
+  background in their own shell, and tracks their logging, stage status, history
+  and artifacts.
+homepage: https://github.com/jvzantvoort/admingui
+license: MIT
+
+# What the binaries link against (ldd on AlmaLinux 10), by package; the rest follows
+# from these. mesa-libGL is the OpenGL driver behind libglvnd.
+depends:
+  - bash
+  - libX11
+  - libXcursor
+  - libXi
+  - libXinerama
+  - libXrandr
+  - libXxf86vm
+  - libglvnd-glx
+  - mesa-libGL
+  - libwayland-client
+  - libwayland-cursor
+  - libwayland-egl
+  - libxkbcommon
+recommends:
+  - xdg-utils   # "Open" and "Open folder" in the Artifacts tab
+
+contents:
+  - src: build/rpmroot/usr/
+    dst: /usr/
+    type: tree
+  - src: LICENSE
+    dst: /usr/share/licenses/admingui/LICENSE
+    file_info:
+      mode: 0644

@@ -1,0 +1,24 @@
+name: Set up the build
+description: Install the C headers Fyne needs on Ubuntu (X11 and Wayland) and the Go version from go.mod.
+
+inputs:
+  extra-packages:
+    description: More apt packages to install.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install build dependencies
+      shell: bash
+      env:
+        PACKAGES: >-
+          gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev wayland-protocols
+          ${{ inputs.extra-packages }}
+      run: |
+        sudo apt-get update -qq
+        echo "$PACKAGES" | xargs sudo apt-get install -y -qq --no-install-recommends
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod

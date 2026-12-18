@@ -1,0 +1,95 @@
+# Checks every push to main and every pull request. The same checks run locally with
+# "make ci" (plus "make deps-check test-race build build-wayland" for the RHEL job).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 5 * * 1" # weekly, to catch new vulnerabilities in unchanged code
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: go.mod is tidy, gofmt, go vet
+        run: make tidy-check lint
+      - name: Read the golangci-lint version from the Makefile
+        id: versions
+        run: echo "golangci-lint=$(make -s print-GOLANGCI_LINT_VERSION)" >> "$GITHUB_OUTPUT"
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: ${{ steps.versions.outputs.golangci-lint }}
+      - name: Lint the workflows (actionlint, with shellcheck)
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          extra-packages: shellcheck # for the helper library's test
+      - name: Test with the race detector and coverage
+        run: make cover TESTFLAGS=-race
+      - name: Coverage summary
+        run: |
+          {
+            echo '### Coverage'
+            echo '```'
+            go tool cover -func=build/coverage.out | awk '{print $NF, $1}' | grep -v '^100.0%' | sort -n | head -15
+            echo '…'
+            go tool cover -func=build/coverage.out | tail -1
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: build/coverage.out
+          retention-days: 14
+
+  # The target platform: build and test on AlmaLinux 10 (a RHEL 10 rebuild) with the
+  # RPM build dependencies from the Makefile.
+  rhel:
+    runs-on: ubuntu-24.04
+    container: almalinux:10
+    steps:
+      # git first, so that checkout makes a real clone (git describe needs it).
+      - run: dnf -y -q install git make tar gzip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Install the build dependencies the Makefile lists
+        run: make -s print-BUILD_DEPS | xargs dnf -y -q install
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Check the build dependencies, test, build X11 and Wayland
+        run: make deps-check test-race build build-wayland
+      - run: ./build/admingui version
+
+  vulnerabilities:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: govulncheck
+        run: make vuln
