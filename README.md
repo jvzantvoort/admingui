@@ -32,14 +32,14 @@ Run `make help` for all targets and `admingui help` for the subcommands.
 
 ## Installing a release
 
-The latest release is [v0.1.0](https://github.com/jvzantvoort/admingui/releases/tag/v0.1.0).
+The latest release is [v0.2.0](https://github.com/jvzantvoort/admingui/releases/tag/v0.2.0).
 It needs RHEL 10 or a compatible distribution (built and tested on AlmaLinux 10), on x86_64
 or aarch64, with an X11 or Wayland desktop.
 
 Install the RPM straight from the release; `dnf` installs the libraries it needs:
 
 ```sh
-sudo dnf install https://github.com/jvzantvoort/admingui/releases/download/v0.1.0/admingui-0.1.0-1.$(uname -m).rpm
+sudo dnf install https://github.com/jvzantvoort/admingui/releases/download/v0.2.0/admingui-0.2.0-1.$(uname -m).rpm
 ```
 
 This installs two builds, plus a desktop entry:
@@ -58,22 +58,22 @@ file. The attestation shows that the file was built from the release's tag by th
 repository's release workflow.
 
 ```sh
-gh release download v0.1.0 -R jvzantvoort/admingui -p "admingui-0.1.0-1.$(uname -m).rpm" -p SHA256SUMS
+gh release download v0.2.0 -R jvzantvoort/admingui -p "admingui-0.2.0-1.$(uname -m).rpm" -p SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
-gh attestation verify "admingui-0.1.0-1.$(uname -m).rpm" -R jvzantvoort/admingui
-sudo dnf install "./admingui-0.1.0-1.$(uname -m).rpm"
+gh attestation verify "admingui-0.2.0-1.$(uname -m).rpm" -R jvzantvoort/admingui
+sudo dnf install "./admingui-0.2.0-1.$(uname -m).rpm"
 ```
 
 ### Tarball
 
-The tarballs (`admingui-v0.1.0-linux-amd64.tar.gz`, `-arm64`) contain the same files
+The tarballs (`admingui-v0.2.0-linux-amd64.tar.gz`, `-arm64`) contain the same files
 under `usr/local`. Unlike the RPM, they don't pull in the runtime libraries, so install
 those first:
 
 ```sh
 sudo dnf install libX11 libXcursor libXi libXinerama libXrandr libXxf86vm libglvnd-glx \
   mesa-libGL libwayland-client libwayland-cursor libwayland-egl libxkbcommon
-sudo tar -xzf admingui-v0.1.0-linux-amd64.tar.gz -C /
+sudo tar -xzf admingui-v0.2.0-linux-amd64.tar.gz -C /
 ```
 
 ## Development
