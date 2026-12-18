@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=admingui
+GenericName=DevOps Task Workbench
+Comment=Run and follow recurring DevOps tasks
+Exec=admingui
+Icon=utilities-terminal
+Terminal=false
+Categories=Development;System;

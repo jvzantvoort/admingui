@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jvzantvoort/admingui/schemas/run.schema.json",
+  "title": "admingui run metadata (run.json)",
+  "description": "Written by admingui's supervisor; read-only for tasks.",
+  "type": "object",
+  "required": ["schema_version", "run_id", "project", "task", "state", "started_at"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "run_id": { "type": "string", "format": "uuid" },
+    "project": { "type": "string" },
+    "task": { "type": "string" },
+    "state": { "enum": ["QUEUED", "RUNNING", "SUCCESS", "FAILED", "CANCELLED", "LOST"] },
+    "exit_code": { "type": ["integer", "null"] },
+    "pid": { "type": "integer" },
+    "started_at": { "type": "string", "format": "date-time" },
+    "ended_at": { "type": "string", "format": "date-time" },
+    "parameters": { "type": "object", "additionalProperties": { "type": "string" } },
+    "artifact_dir": { "type": "string" }
+  }
+}
