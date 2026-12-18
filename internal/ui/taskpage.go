@@ -193,6 +193,19 @@ func (pg *taskPage) open(id, dir string) {
 	r.meta, _ = runner.Inspect(dir)
 	r.ended = r.meta == nil || r.meta.State.Done()
 	pg.run = r
+	// The run may have moved on (even ended) since it was indexed, for example a quick
+	// run that finished before the panel opened it: record its current state.
+	if r.meta != nil {
+		indexed := runner.State("")
+		for _, ir := range pg.runs {
+			if ir.RunID == id {
+				indexed = ir.State
+			}
+		}
+		if indexed != r.meta.State {
+			pg.runStateChanged(r.meta)
+		}
+	}
 	pg.logs.Reset()
 	pg.status.Set(status.View(pg.task.Stages, nil, r.ended), nil, nil, pg.g.now())
 	artifactDir := ""

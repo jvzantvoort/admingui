@@ -42,6 +42,12 @@ A run with `concurrency: single` (the default) is refused while another run of t
 is active. With `timeout` set, a run that takes longer is stopped as for a cancel and
 ends FAILED.
 
+**A run ends when the task's main process exits.** Anything it started that is still
+running then is stopped (SIGTERM, and SIGKILL after the grace period), including
+processes that called `setsid` or were double-forked. This does not change the run's
+state. To start something that must keep running, such as a service, hand it to the
+service manager: `systemd-run --user --unit=my-service …`.
+
 ## 3. Environment
 
 | Variable | Value |
