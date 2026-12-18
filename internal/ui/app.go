@@ -97,6 +97,11 @@ type gui struct {
 	query    string
 	selected string // tree node ID
 
+	menu menu
+	help *helpWindow // the open help window
+
+	lastProjectForm *projectForm // the newest project dialog, for the tests
+
 	tree      *widget.Tree
 	right     *fyne.Container
 	page      *taskPage
@@ -130,6 +135,7 @@ func newGUI(a fyne.App, w fyne.Window, ws *workspace.Workspace, db *store.Store,
 	g.content = container.NewBorder(nil, container.NewVBox(widget.NewSeparator(), g.statusBar), nil, nil, split)
 
 	w.SetCloseIntercept(g.confirmClose)
+	w.SetMainMenu(g.buildMenu())
 	g.loadWorkspace()
 	return g
 }
@@ -194,6 +200,7 @@ func (g *gui) loadWorkspace() {
 		g.showWelcome()
 	}
 	g.updateStatusBar()
+	g.updateMenu()
 }
 
 func (g *gui) doReload() {
@@ -489,9 +496,10 @@ func (g *gui) selectNode(id widget.TreeNodeID) {
 		return
 	}
 	g.page = nil
+	defer g.updateMenu()
 	switch id[:2] {
 	case "p:":
-		g.show(projectInfo(p))
+		g.show(g.projectInfo(p))
 	case "x:":
 		g.show(errorPage("Task "+taskID+" cannot be loaded", p.TaskErrs[taskID].Error()))
 	case "t:":
@@ -512,14 +520,23 @@ func (g *gui) show(o fyne.CanvasObject) {
 
 func (g *gui) showWelcome() {
 	g.page = nil
+	g.selected = ""
 	text := "Select a task on the left."
 	if len(g.ws.Projects) == 0 {
-		text = fmt.Sprintf("No projects yet.\n\nTo try admingui with an example project, run \"admingui init-example\" in a terminal.\n\nOr create %s/<project>/settings.cfg and add tasks with \"admingui init-task <project> <task>\", or register a project in %s. Then press the reload button.",
-			g.ws.Dirs.Config, g.ws.Dirs.GlobalConfigPath())
+		text = "No projects yet.\n\nCreate one with Projects > New project, or try admingui with the example " +
+			"project: run \"admingui init-example\" in a terminal, then Projects > Reload.\n\n" +
+			"Help > User guide explains how projects and tasks work."
 	}
 	l := widget.NewLabel(text)
 	l.Wrapping = fyne.TextWrapWord
-	g.show(container.NewPadded(l))
+	objs := []fyne.CanvasObject{l}
+	if len(g.ws.Projects) == 0 {
+		newBtn := widget.NewButtonWithIcon("New project…", theme.ContentAddIcon(), g.newProject)
+		newBtn.Importance = widget.HighImportance
+		guide := widget.NewButtonWithIcon("User guide", theme.HelpIcon(), func() { g.showHelp("") })
+		objs = append(objs, container.NewHBox(newBtn, guide))
+	}
+	g.show(container.NewPadded(container.NewVBox(objs...)))
 }
 
 func errorPage(title, msg string) fyne.CanvasObject {
@@ -531,9 +548,14 @@ func errorPage(title, msg string) fyne.CanvasObject {
 	return container.NewPadded(container.NewVBox(container.NewHBox(widget.NewIcon(iconBroken()), head), body))
 }
 
-func projectInfo(p *workspace.Project) fyne.CanvasObject {
+// projectInfo shows a project, with buttons to edit and remove it.
+func (g *gui) projectInfo(p *workspace.Project) fyne.CanvasObject {
+	edit := widget.NewButtonWithIcon("Edit project…", theme.DocumentCreateIcon(), func() { g.editProject(p) })
+	remove := widget.NewButtonWithIcon("Remove project…", theme.ContentRemoveIcon(), func() { g.removeProject(p) })
+	buttons := container.NewHBox(edit, remove)
 	if p.Err != nil {
-		return errorPage("Project "+p.Name()+" cannot be loaded", p.Err.Error())
+		return container.NewBorder(nil, container.NewPadded(buttons), nil, nil,
+			errorPage("Project "+p.Name()+" cannot be loaded", p.Err.Error()))
 	}
 	pr := p.Project
 	head := widget.NewLabelWithStyle(pr.DisplayName, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
@@ -568,5 +590,13 @@ func projectInfo(p *workspace.Project) fyne.CanvasObject {
 		w.Wrapping = fyne.TextWrapWord
 		objs = append(objs, w)
 	}
+	if len(p.Tasks) == 0 && len(p.TaskErrs) == 0 {
+		none := widget.NewLabel(fmt.Sprintf("No tasks yet. Create one in a terminal with\n\n    admingui init-task %s my-task\n\n"+
+			"then edit %s and choose Projects > Reload. Help > User guide, \"Tasks\", explains task.yaml.",
+			pr.Name, pr.TaskDir("my-task")+"/task.yaml"))
+		none.Wrapping = fyne.TextWrapWord
+		objs = append(objs, none)
+	}
+	objs = append(objs, buttons)
 	return container.NewPadded(container.NewVScroll(container.NewVBox(objs...)))
 }
