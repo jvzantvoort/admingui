@@ -1,0 +1,665 @@
+# admingui — Design
+
+Status: **draft, reviewed 2026-12-18** · Source requirements: `INPUT.md`
+
+This document turns the specification into a concrete design. Places where the spec was
+silent or ambiguous are marked **Decision** and can be revisited.
+
+---
+
+## 1. Goals and non-goals
+
+**Goals**
+
+- Group recurring DevOps tasks (reports, job triggers, …) into *projects*.
+- Start tasks with parameters, run them in the background, isolated in their own shell.
+- Follow a running task live: colour-coded structured logging, stage status, history.
+- Keep run output (logs, status, artifacts) in predictable, centralised locations.
+- Publish a small, stable *task contract* (env vars, log format, status format) so tasks
+  can be written in any language.
+
+**Non-goals (v1)**
+
+- Remote execution, scheduling/cron, multi-user operation.
+- A full OTLP pipeline (no exporters/collectors). We borrow OTLP's *data model*, not its
+  transport.
+- Built-in secret management. Credentials come from the bash environment file, which is
+  sourced at execution (§4.2, §7.2). The parameter layer leaves room for more (§6).
+
+---
+
+## 2. Concepts
+
+| Term        | Meaning |
+|-------------|---------|
+| Project     | Named group of tasks plus an environment and a configuration. |
+| Task        | A command definition inside a project (`PROJDIR/tasks/<task>/`). |
+| Run         | One execution of a task, identified by a UUID. |
+| Stage       | An ordered step inside a run, reported by the task via `status.json`. |
+| Run dir     | `PROJ_CACHE_DIR/<task>/<uuid>/` — everything a run produces except artifacts. |
+| Artifact    | User-facing output (reports, exports) under `PROJ_ARTIFACT_DIR`. |
+
+---
+
+## 3. Filesystem layout
+
+```
+~/.config/admingui/
+├── config.yaml                      # global config (optional, §4.1)
+└── <project>/                       # default PROJDIR
+    ├── settings.cfg                 # project configuration (YAML)
+    ├── env                          # optional bash env file, if referenced as environment_file
+    └── tasks/
+        └── <task>/
+            ├── task.yaml            # task definition (§5)
+            ├── status.schema        # optional, JSON Schema for this task's status.json
+            └── run.sh               # whatever the task executes
+
+~/.cache/admingui/<project>/         # default PROJ_CACHE_DIR
+└── <task>/
+    └── <uuid>/                      # run dir
+        ├── run.json                 # run metadata, written by admingui (§7.4)
+        ├── logging.jsonl            # structured log, written by the task (§8)
+        ├── console.jsonl            # captured stdout/stderr, written by admingui (§8.4)
+        └── status.json              # stage status, written by the task (§9)
+
+~/Downloads/<project>/               # default PROJ_ARTIFACT_DIR
+└── <task>/<YYYYmmdd-HHMMSS>-<short-uuid>/   # per-run artifact dir (§7.3)
+
+~/.local/state/admingui/admingui.db  # SQLite run index (§10)
+```
+
+**Decision:** run dirs live under `PROJ_CACHE_DIR`, so overriding `cache` in
+`settings.cfg` moves them too. With defaults this is exactly the spec's
+`$HOME/.cache/admingui/<project>/<task>/<uuid>/`.
+
+**Decision:** the SQLite DB lives in `$XDG_STATE_HOME` (default `~/.local/state`), not in the
+cache, because history should survive a cache cleanup. The DB is only an *index*; the run
+dirs are the source of truth and the index can be rebuilt (`admingui reindex`).
+
+All `$HOME/.config`, `.cache`, `.local/state` paths honour the corresponding `XDG_*`
+variables when set.
+
+---
+
+## 4. Projects
+
+### 4.1 Discovery and global config
+
+Projects are found in two ways, merged by name:
+
+1. **Auto-discovery:** every directory `~/.config/admingui/<name>/` that contains a
+   `settings.cfg` is a project with default settings.
+2. **Explicit registration** in `~/.config/admingui/config.yaml`, for projects whose files
+   live elsewhere:
+
+```yaml
+projects:
+  - name: billing
+    environment_file: ~/work/billing/admingui.env   # may be empty
+    configuration_file: ""                          # empty => default location
+ui:
+  theme: system          # system | light | dark
+  log_max_lines: 50000   # viewer ring buffer
+```
+
+### 4.2 Environment file
+
+The `environment_file` is a real **bash** file. It is used in two separate ways:
+
+| Where | How | Purpose |
+|-------|-----|---------|
+| In the GUI | **parsed statically**, never executed | find `PROJDIR`, `PROJ_ARTIFACT_DIR` and `PROJ_CACHE_DIR` |
+| At task execution | **sourced** by the task shell before the command runs (§7.2) | provide the full environment: credentials, functions, computed values, … |
+
+So the file can do anything bash can, such as calling a password manager or defining
+helper functions. The GUI still never runs it just to show a project, and never reads
+secrets into its own memory, `run.json` or the database.
+
+```sh
+# typical environment file
+export PROJDIR="$HOME/work/billing/admingui"
+PROJ_ARTIFACT_DIR=${REPORT_ROOT:-$HOME/Reports}/billing
+export VAULT_TOKEN="$(pass show work/vault-token)"   # runs only at task execution
+aws_login() { aws sso login --profile billing; }
+[ -f ~/.billing.local ] && source ~/.billing.local
+```
+
+#### Static parsing (GUI)
+
+The parser goes through the file top to bottom. It starts with admingui's own process
+environment, so `$HOME`, `$USER` and so on resolve, and it tracks every simple top-level
+assignment, including ones that change `HOME`:
+
+- **Recognised:** `NAME=value`, with an optional `export`, `declare -x` or `readonly`
+  prefix, and several assignments on one line (`export A=1 B=2`).
+- **Values:** unquoted, `'single'` and `"double"` quoting with backslash escapes;
+  `$VAR`, `${VAR}`, `${VAR:-default}`, `${VAR-default}` and `${VAR:=default}`; a leading
+  `~` or `~/`; and `#` comments.
+- **Ignored:** everything else, such as functions, `if`/`case`/loop bodies, `{ … }`
+  blocks, `source`/`.`, commands and `PATH` manipulation by commands. The parser tracks
+  how deeply blocks are nested, so an assignment inside a block or function is not treated
+  as top-level.
+- **Unresolvable:** if a variable is assigned a value the parser cannot evaluate (`$(…)`,
+  backticks, `$((…))`, arrays), or assigned inside a conditional or block, it is marked
+  *unresolved*. A value that references an unresolved variable is unresolved too.
+
+Only the three `PROJ*` variables are taken from the result. If one of them ends up
+unresolved, the project is shown with a configuration error that names the line, and its
+tasks cannot be started. Other variables may freely be unresolvable; that is expected for
+credentials.
+
+#### Resolution order (later wins)
+
+1. admingui's process environment (inherited, per spec).
+2. Defaults:
+   - `PROJDIR=$HOME/.config/admingui/<project>`
+   - `PROJ_ARTIFACT_DIR=$HOME/Downloads/<project>`
+   - `PROJ_CACHE_DIR=$HOME/.cache/admingui/<project>`
+3. `environment_file` (static result for the GUI; sourced at execution).
+4. `settings.cfg` overrides: `artifacts` → `PROJ_ARTIFACT_DIR`, `cache` → `PROJ_CACHE_DIR`,
+   plus any `env:` entries.
+
+The resolved `PROJ*` values are fixed when a run starts, because they decide where the run
+dir is. The launcher re-asserts them after sourcing (§7.2), so the task always sees the same
+directories as the GUI.
+
+### 4.3 settings.cfg
+
+**Decision:** despite the `.cfg` extension the file is YAML (read by Viper with
+`SetConfigType("yaml")`).
+
+```yaml
+display_name: Billing             # optional, defaults to project name
+description: Monthly billing jobs
+artifacts: ~/Reports/billing      # overrides PROJ_ARTIFACT_DIR
+cache: /var/tmp/admingui/billing  # overrides PROJ_CACHE_DIR
+env:                              # extra variables for every task in the project
+  REGION: eu-west-1
+```
+
+`~` and `${VAR}` are expanded in path values.
+
+---
+
+## 5. Task definition
+
+A task is a directory `PROJDIR/tasks/<task>/` containing `task.yaml`. The directory name is
+the task ID (`[a-z0-9][a-z0-9._-]*`).
+
+```yaml
+name: Monthly invoice report
+description: Builds the invoice report for a given month.
+shell: /bin/bash                 # default /bin/bash
+command: ./run.sh "$REPORT_MONTH"  # run as: <shell> -c '<command>'
+workdir: .                       # relative to the task dir; default task dir
+timeout: 30m                     # optional; Go duration
+concurrency: single              # single (default) | parallel
+env:                             # task-level static env
+  FORMAT: pdf
+stages:                          # optional: pre-declared stages, shown as PENDING at start
+  - { id: fetch,  name: Fetch data }
+  - { id: build,  name: Build report }
+  - { id: upload, name: Upload }
+parameters:
+  - name: REPORT_MONTH           # becomes the env var name: [A-Z_][A-Z0-9_]*
+    label: Month
+    type: string                 # string | int | bool | choice | path | secret (§6)
+    default: "2026-11"
+    required: true
+    pattern: '^\d{4}-\d{2}$'
+    description: Month to report on (YYYY-MM)
+  - name: ENVIRONMENT
+    type: choice
+    choices: [test, acceptance, production]
+    default: test
+```
+
+A JSON Schema for `task.yaml` ships with the build (§11) for editor completion and
+validation.
+
+---
+
+## 6. Parameters (extension point)
+
+The spec asks for parameters as environment variables, with room to extend. The design
+separates **definition**, **UI input**, and **resolution**:
+
+```go
+// internal/params
+type Definition struct {          // parsed from task.yaml; unknown keys kept in Extra
+    Name, Label, Type, Description string
+    Default  any
+    Required bool
+    Extra    map[string]any
+}
+
+type Type interface {
+    ID() string                                   // "string", "choice", ...
+    Widget(def Definition) InputWidget            // Fyne input for the form
+    Validate(def Definition, raw string) error
+}
+
+type Resolver interface {                         // future: secret stores, file contents, ...
+    Resolve(ctx context.Context, def Definition, raw string) (env map[string]string, err error)
+}
+```
+
+Types are registered in a registry, so new types (e.g. `secret` from a keyring,
+`multichoice`, `date`) are added without touching the runner or the UI layout. The run form
+is generated from the definitions. The values used are stored in `run.json` (secrets
+redacted) so a past run can be re-run with the same parameters.
+
+---
+
+## 7. Execution
+
+### 7.1 Supervisor process
+
+**Decision:** the GUI does not run task shells directly. It starts a detached supervisor —
+the same binary, `admingui supervise --run-dir <dir>` — in a new session (`setsid`). The
+supervisor:
+
+1. writes `run.json` (state `RUNNING`, pid, start time),
+2. starts the launcher (§7.2) in its own process group, with stdin set to `/dev/null`. The
+   launcher sources the environment file and then runs the task command,
+3. captures stdout/stderr line by line into `console.jsonl`,
+4. enforces `timeout`, and forwards SIGTERM to the process group,
+5. on exit writes the final state, exit code and end time to `run.json`.
+
+Why: runs survive a GUI crash or restart, and the GUI only *observes files*. That keeps it
+simple and gives a CLI for free: `admingui run <project> <task> -p KEY=VAL`. On startup the
+GUI checks `RUNNING` runs; if the supervisor pid is gone (checked through `/proc/<pid>` and the
+process start time), the run is marked `LOST`.
+
+### 7.2 Launcher and task environment
+
+The supervisor starts a fixed launcher script, embedded in the binary, with `/bin/bash`. It
+receives the environment from the table below plus the inherited one, and then:
+
+```bash
+# 1. Source the project environment file; set -a exports plain NAME=value assignments too.
+if [ -n "$ADMINGUI_ENV_FILE" ]; then
+  [ -r "$ADMINGUI_ENV_FILE" ] || { echo "admingui: cannot read $ADMINGUI_ENV_FILE" >&2; exit 125; }
+  set -a; . "$ADMINGUI_ENV_FILE"; rc=$?; set +a
+  [ $rc -eq 0 ] || echo "admingui: environment file returned $rc" >&2   # warning only
+fi
+# 2. Re-assert values that must win over the env file. Values travel as __AG_<NAME>, so
+#    no quoting is involved and nothing is written to disk.
+for n in $ADMINGUI_REASSERT; do v="__AG_$n"; export "$n=${!v}"; unset "$v"; done
+# 3. Run the task command.
+cd "$ADMINGUI_WORKDIR" || exit 125
+if [ "$ADMINGUI_SHELL" = /bin/bash ]; then eval "$ADMINGUI_COMMAND"   # functions from env file usable
+else exec "$ADMINGUI_SHELL" -c "$ADMINGUI_COMMAND"; fi                # exported vars only
+```
+
+- `ADMINGUI_REASSERT` lists the resolved `PROJ*` values, the `settings.cfg` `env:` entries,
+  the task `env:` entries, the parameters and the `ADMINGUI_*` variables. Together with
+  sourcing, this gives the runtime precedence: inherited < defaults < env file <
+  settings.cfg < task env < parameters < `ADMINGUI_*`.
+- If sourcing changed a `PROJ*` value, the launcher writes a warning to stderr before
+  re-asserting it, so a dynamic definition the static parser missed is noticed.
+- A non-zero return from sourcing is only a warning, because files that end in
+  `[ -f x ] && source x` legitimately return 1. An unreadable file fails the run with
+  exit code 125.
+- Prompts from the env file (for example a password manager asking for a passphrase)
+  cannot be answered: stdin is `/dev/null`. Graphical pinentry and agents still work,
+  because the display and agent sockets are inherited.
+
+The variables admingui provides:
+
+| Variable                     | Value |
+|------------------------------|-------|
+| `PROJDIR`, `PROJ_ARTIFACT_DIR`, `PROJ_CACHE_DIR` | as resolved |
+| `ADMINGUI_PROJECT`           | project name |
+| `ADMINGUI_TASK`              | task ID |
+| `ADMINGUI_TASK_DIR`          | `PROJDIR/tasks/<task>` |
+| `ADMINGUI_ENV_FILE`          | project environment file (empty if none) |
+| `ADMINGUI_SHELL`, `ADMINGUI_COMMAND`, `ADMINGUI_WORKDIR` | from `task.yaml` |
+| `ADMINGUI_RUN_ID`            | run UUID |
+| `ADMINGUI_RUN_DIR`           | run dir |
+| `ADMINGUI_LOG_FILE`          | `<run dir>/logging.jsonl` |
+| `ADMINGUI_STATUS_FILE`       | `<run dir>/status.json` |
+| `ADMINGUI_ARTIFACT_DIR`      | per-run artifact dir (§7.3) |
+| `TRACEPARENT`                | W3C trace context: `00-<run uuid hex>-<root span>-01` |
+| `OTEL_SERVICE_NAME`          | `<project>/<task>` |
+| `OTEL_RESOURCE_ATTRIBUTES`   | `admingui.project=…,admingui.task=…,admingui.run_id=…` |
+| task `env:` and parameters   | as defined |
+
+Using the run UUID (32 hex digits) as the **trace ID** lets OTel-aware tools and
+sub-processes join the run's trace with no extra configuration.
+
+### 7.3 Artifacts
+
+`ADMINGUI_ARTIFACT_DIR = PROJ_ARTIFACT_DIR/<task>/<YYYYmmdd-HHMMSS>-<uuid[:8]>` is created
+before the run starts and removed after it if still empty. Tasks that prefer a flat layout
+can write to `PROJ_ARTIFACT_DIR` directly. The run panel lists the files in the per-run dir
+and offers "Open" / "Open folder" (`xdg-open`).
+
+### 7.4 Run lifecycle
+
+```
+QUEUED ──► RUNNING ──► SUCCESS     (exit 0)
+                  ├──► FAILED      (exit ≠ 0, or timeout)
+                  ├──► CANCELLED   (user stop)
+                  └──► LOST        (supervisor disappeared)
+```
+
+`run.json`:
+
+```json
+{
+  "schema_version": 1,
+  "run_id": "0193f2a8-5c1e-7b3a-9f00-2d1e8a7c4b10",
+  "project": "billing",
+  "task": "invoice-report",
+  "state": "SUCCESS",
+  "exit_code": 0,
+  "pid": 41213,
+  "started_at": "2026-12-18T14:02:11.123Z",
+  "ended_at": "2026-12-18T14:03:40.881Z",
+  "parameters": { "REPORT_MONTH": "2026-11", "ENVIRONMENT": "test" },
+  "artifact_dir": "/home/u/Downloads/billing/invoice-report/20261218-140211-0193f2a8"
+}
+```
+
+The overall run state comes from the **exit code**. If the task exits 0 but `status.json`
+has a `FAILED` stage, the run is shown as SUCCESS with a warning badge.
+
+**Cancel:** SIGTERM to the process group, then SIGKILL after a 10 s grace period
+(configurable).
+
+**Concurrency:** `single` refuses a new run (or offers to queue it) while one is active.
+
+**Run IDs:** UUIDv7, so run dirs sort by time. They are generated with `crypto/rand`; no
+dependency is needed.
+
+---
+
+## 8. Logging format (task → admingui)
+
+Tasks append JSON objects, one per line, to `$ADMINGUI_LOG_FILE`. The field names follow the
+OTLP log data model, flattened.
+
+### 8.1 Record
+
+```json
+{
+  "time": "2026-12-18T14:02:12.345678Z",
+  "severity_text": "INFO",
+  "severity_number": 9,
+  "body": "Fetched 1243 invoices",
+  "trace_id": "0193f2a85c1e7b3a9f002d1e8a7c4b10",
+  "span_id": "a1b2c3d4e5f60718",
+  "parent_span_id": "",
+  "stage": "fetch",
+  "attributes": { "invoice.count": 1243, "http.status_code": 200 },
+  "resource": { "host.name": "ws01" }
+}
+```
+
+| Field | Required | Notes |
+|-------|----------|-------|
+| `time` | recommended | RFC 3339; if missing, admingui uses the time it read the line |
+| `body` | **yes** | string, or any JSON value (rendered compactly) |
+| `severity_text` / `severity_number` | recommended | OTLP: TRACE=1, DEBUG=5, INFO=9, WARN=13, ERROR=17, FATAL=21 |
+| `trace_id`, `span_id`, `parent_span_id` | optional | hex; `trace_id` defaults to the run's trace |
+| `stage` | optional | links the line to a status stage (filtering, grouping) |
+| `attributes`, `resource` | optional | free-form maps |
+
+### 8.2 Best-effort parsing
+
+The reader accepts common aliases so that existing loggers work unchanged:
+
+- time: `time`, `timestamp`, `ts`, `@timestamp` (RFC 3339 or Unix seconds/ms)
+- severity: `severity_text`, `level`, `lvl`, `severity` (case-insensitive)
+- body: `body`, `msg`, `message`
+- any other top-level keys are moved into `attributes`
+
+A line that is not JSON becomes `{severity: UNSPECIFIED, body: <line>}`. A partial last line
+is held back until its newline arrives.
+
+### 8.3 Helpers
+
+The build ships `share/admingui/lib/admingui.sh` (§11) with functions such as `log_info`,
+`log_warn`, `log_error`, `stage_start <id>`, `stage_end <id> <state>`, so that shell tasks
+never hand-craft JSON.
+
+### 8.4 Console capture
+
+stdout/stderr are captured by the supervisor into `console.jsonl` as
+`{"time":…, "stream":"stdout|stderr", "body":…}`. stderr is shown as WARN unless the line
+parses as a log record. Keeping it in a separate file avoids interleaved writes with the
+task's own `logging.jsonl`. The logging tab merges both streams by time, with a toggle to
+hide console output.
+
+---
+
+## 9. Status format
+
+Tasks write `$ADMINGUI_STATUS_FILE` **atomically** (write `status.json.tmp`, then
+`rename`), which the shell helper does for them.
+
+```json
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-18T14:02:30Z",
+  "message": "Building report",
+  "progress": 0.45,
+  "stages": [
+    { "id": "fetch",  "name": "Fetch data",   "state": "SUCCESS",
+      "started_at": "2026-12-18T14:02:11Z", "ended_at": "2026-12-18T14:02:25Z" },
+    { "id": "build",  "name": "Build report", "state": "RUNNING",
+      "started_at": "2026-12-18T14:02:25Z", "message": "page 12/30", "progress": 0.4 },
+    { "id": "upload", "name": "Upload",       "state": "PENDING" }
+  ]
+}
+```
+
+`state` ∈ `PENDING | RUNNING | FAILED | SUCCESS | UNKNOWN | SKIPPED`. Stage order is array
+order.
+
+**Schema handling:** the build ships a base `status.schema.json` (JSON Schema 2020-12). A
+task's `PROJDIR/tasks/<task>/status.schema` is optional; it normally `$ref`s the base schema
+and may constrain stage IDs or add fields.
+
+**Decision:** admingui validates `status.json` against the built-in *structural* rules in
+Go, with no extra dependency. Full JSON Schema validation of per-task schemas runs only on
+demand (`admingui validate <project> <task>`). That needs one dependency (see §13, open
+question 2). Invalid or unreadable status never breaks the UI: the tab shows the last good
+state and a warning.
+
+Before the first `status.json` appears, the Status tab shows the `stages:` from `task.yaml`
+as PENDING. When the run ends, stages still RUNNING or PENDING are shown as UNKNOWN or
+SKIPPED respectively (display only; the file is not rewritten).
+
+---
+
+## 10. Persistence (SQLite)
+
+SQLite is an index, used for fast history and filtering. It is rebuildable from the
+`run.json` files.
+
+```sql
+CREATE TABLE runs (
+  run_id      TEXT PRIMARY KEY,
+  project     TEXT NOT NULL,
+  task        TEXT NOT NULL,
+  state       TEXT NOT NULL,
+  exit_code   INTEGER,
+  started_at  TEXT NOT NULL,     -- RFC 3339 UTC
+  ended_at    TEXT,
+  duration_ms INTEGER,
+  run_dir     TEXT NOT NULL,
+  artifact_dir TEXT,
+  parameters  TEXT               -- JSON, secrets redacted
+);
+CREATE INDEX runs_task_started ON runs(project, task, started_at DESC);
+
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);   -- schema_version, ...
+```
+
+Migrations are numbered SQL files embedded with `go:embed` and applied at startup. Only the
+GUI process writes the DB (supervisors write only files), so there is no write contention.
+The GUI updates the index when it sees a `run.json` change. Retention (`ui.history_keep: 200`
+per task) prunes old run dirs and their rows.
+
+---
+
+## 11. Deliverables for task authors ("definitions … part of the build")
+
+Embedded in the binary with `go:embed`, and installed by `make install` to
+`$(PREFIX)/share/admingui/`:
+
+```
+share/admingui/
+├── schemas/
+│   ├── task.schema.json          # task.yaml
+│   ├── settings.schema.json      # settings.cfg
+│   ├── log-record.schema.json    # one logging.jsonl line
+│   ├── status.schema.json        # status.json (base, $ref target)
+│   └── run.schema.json           # run.json (read-only for tasks)
+├── lib/
+│   └── admingui.sh               # bash helpers: log_*, stage_*, set_progress
+├── examples/
+│   └── hello/                    # sample project with two tasks
+└── TASK_CONTRACT.md              # env vars, file formats, exit-code semantics
+```
+
+`admingui schema <name>` prints any schema; `admingui init-task <project> <task>`
+scaffolds a task dir from the example.
+
+---
+
+## 12. Architecture
+
+### 12.1 Packages
+
+```
+cmd/admingui/            main: GUI (default) and subcommands
+                         run | supervise | reindex | validate | schema | init-task
+internal/xdg/            XDG path resolution
+internal/config/         global config.yaml + project discovery (Viper)
+internal/project/        Project model, env resolution, static bash env-file parser
+internal/task/           task.yaml loading and validation
+internal/params/         parameter types, registry, resolvers (extension point)
+internal/runner/         launch supervisor, embedded bash launcher, supervise loop, cancel,
+                         reattach, UUIDv7
+internal/runlog/         log record model, lenient parser, file tailer
+internal/status/         status model, reader, structural validation
+internal/store/          SQLite index, migrations
+internal/watch/          polling file watcher (offset tailing, mtime/size checks)
+internal/ui/             Fyne app: windows, widgets, view models
+assets/                  embedded schemas, shell lib, examples (go:embed)
+```
+
+Dependencies flow downwards. `ui` depends on everything; nothing depends on `ui`. The
+`runner`, `runlog`, `status` and `store` packages have no Fyne import and are fully
+unit-testable.
+
+### 12.2 Data flow
+
+```
+ GUI ──launch──► admingui supervise ──exec──► <shell> -c <command>
+  ▲                    │ run.json, console.jsonl        │ logging.jsonl, status.json
+  │                    ▼                                ▼
+  └──── watch (poll 250 ms) ◄──── run dir (files are the source of truth)
+  │
+  └──── store (SQLite index) ◄── run.json changes
+```
+
+**Decision:** file watching uses stdlib polling (250 ms while a run is visible, 2 s for
+background runs) instead of fsnotify. It is simpler, works on network homes, and needs one
+dependency less. Logs are tailed by byte offset, so each poll reads only new data.
+
+### 12.3 UI
+
+```
+┌───────────────────────────────────────────────────────────────────────────┐
+│ admingui                                          [search]  [⟳] [⚙]      │
+├───────────────────┬───────────────────────────────────────────────────────┤
+│ ▾ billing         │ Monthly invoice report                    [▶ Run]     │
+│   ● invoice-report│ Builds the invoice report for a given month.          │
+│   ○ dunning       │ Month [2026-11   ]  Environment [test ▾]              │
+│ ▾ infra           │ ───────────────────────────────────────────────────── │
+│   ◐ backup-check  │ Run 0193f2a8 · RUNNING · 00:01:29        [■ Stop]     │
+│                   │ ┌ Logging ┬ Status ┬ History ┬ Artifacts ┐           │
+│                   │ │ 14:02:12 INFO  fetch  Fetched 1243 invoices        │
+│                   │ │ 14:02:25 WARN  build  Missing VAT for 3 customers  │
+│                   │ │ 14:02:30 ERROR build  …                            │
+│                   │ │ [severity ▾] [stage ▾] [filter…]  [✓ follow]       │
+│                   │ └──────────────────────────────────────────────┘     │
+├───────────────────┴───────────────────────────────────────────────────────┤
+│ 2 running · last: backup-check SUCCESS 3 m ago                            │
+└───────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Left:** a project/task tree with a state icon from each task's latest run (running ◐,
+  success ●, failed ✕).
+- **Top right:** the task description and a parameter form generated from the definitions.
+- **Run panel tabs:**
+  - **Logging:** a virtualised `widget.List` (handles large logs) with a ring buffer of
+    `log_max_lines` lines. Each line is coloured by severity (TRACE/DEBUG grey, INFO
+    default, WARN amber, ERROR/FATAL red). It has stage and severity filters and a text
+    filter. A row expands to show its attributes, trace ID and span ID. When **follow** is
+    on, the list auto-scrolls; scrolling up turns it off.
+  - **Status:** an ordered stage list with a state icon, duration, message and progress
+    bar. It is hidden when the task declares no stages and never wrote a status.
+  - **History:** a table of past runs for the task with start time, state, duration, exit
+    code and parameters. Selecting a row opens that run in the panel; there is also a
+    "Re-run with these parameters" action.
+  - **Artifacts:** files in the per-run artifact dir. (This tab is an addition to the
+    spec, which lists Logging, Status and History.)
+- **Following the active run:** when a task is selected and a run of it starts (from this
+  GUI or the CLI), the panel switches to that run, unless the user has pinned an older run.
+- **Threading:** all widget updates from watcher goroutines go through `fyne.Do`
+  (Fyne ≥ 2.6).
+- **Notifications:** a desktop notification (`fyne.App.SendNotification`) when a
+  background run finishes.
+
+---
+
+## 13. Build, platform, dependencies
+
+- **Go:** latest stable release, with the `go` and `toolchain` lines pinned in `go.mod`.
+- **Dependencies (pinned):**
+  - `fyne.io/fyne/v2` (latest stable 2.x)
+  - `github.com/spf13/viper` (latest stable 1.x)
+  - `github.com/mattn/go-sqlite3` (SQLite, cgo)
+  - `github.com/santhosh-tekuri/jsonschema/v6` (only for `admingui validate`)
+  - Everything else uses the stdlib: `log/slog`, `encoding/json`, `os/exec`, `crypto/rand`,
+    `embed`, `flag`.
+- **X11 / Wayland:** Fyne selects the backend at build time. `make build` produces the
+  default build, which runs on X11 and on Wayland through XWayland. `make build-wayland`
+  adds `-tags wayland` for a native Wayland binary.
+- **RHEL 10 build deps:** `gcc`, `libX11-devel`, `libXcursor-devel`, `libXrandr-devel`,
+  `libXinerama-devel`, `libXi-devel`, `libXxf86vm-devel`, `mesa-libGL-devel`,
+  `wayland-devel`, `libxkbcommon-devel`. These are documented, and `make deps-check`
+  verifies them.
+- **Makefile targets:** `build`, `build-wayland`, `test`, `test-race`, `lint` (`go vet`,
+  `gofmt`), `install` (`PREFIX=~/.local`, also installs a `.desktop` file and icon),
+  `dist` (tarball), `clean`.
+- **Testing:**
+  - Unit tests cover the bash env-file parser (assignments, quoting, expansion, nesting, unresolved values), env resolution precedence, task and param
+    validation, the lenient log parser (a table of real-world logger outputs), status
+    validation, UUIDv7 ordering and store migrations.
+  - Integration tests run `admingui supervise` against small shell tasks in `t.TempDir()`:
+    sourcing the env file, the re-assert order, exit code 125 for an unreadable env file,
+    exit codes, timeout, cancel and process-group kill, and the LOST case.
+  - The UI view models are tested without a display; widget tests use
+    `fyne.io/fyne/v2/test`.
+
+---
+
+## 14. Decisions taken (review of 2026-12-18)
+
+1. **SQLite driver:** `github.com/mattn/go-sqlite3` (cgo is required by Fyne anyway).
+2. **Per-task JSON Schema validation:** `github.com/santhosh-tekuri/jsonschema/v6`, used
+   only by `admingui validate`.
+3. **Closing the GUI with active runs:** ask, with "leave running" as the default.
+4. **`concurrency: single`:** a second run is refused in v1; no queue.
+5. **Artifacts:** one subdir per run, `PROJ_ARTIFACT_DIR/<task>/<timestamp>-<short-uuid>/`.
+6. **Parameter env names:** exact parameter name, no prefix. Parameters are re-asserted
+   after the env file is sourced, so they win over it.
+7. **Environment file:** a real bash file. The GUI parses it statically to find the `PROJ*`
+   directories; the launcher sources it before every task (§4.2, §7.2).
