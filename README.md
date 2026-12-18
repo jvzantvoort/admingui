@@ -9,6 +9,13 @@ background, and follow their structured logging, stage status and history.
 
 Status: early development. See [docs/DESIGN.md](docs/DESIGN.md) for the design.
 
+## Using admingui
+
+Start `admingui`. **Help > User guide** explains everything: projects, tasks,
+parameters, runs, logs and history, the command line, and how to write tasks in bash or
+Python. To try it quickly, run `admingui init-example` and choose **Projects > Reload**;
+to make your own project, choose **Projects > New project**.
+
 ## Building
 
 Requires Go (see `go.mod`) and the Fyne/GLFW build dependencies. On RHEL/Fedora:

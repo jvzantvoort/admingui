@@ -10,11 +10,13 @@ project: `admingui init-example` installs it as the project `hello`.
 ## 1. Where a task lives
 
 ```
-<PROJDIR>/tasks/<task>/          the task ID is the directory name: [A-Za-z0-9][A-Za-z0-9._-]*
-├── task.yaml                    the definition (admingui schema task)
-├── status.schema                optional: JSON Schema for this task's status.json
-└── run.sh …                     anything else the task needs
+<PROJDIR>/tasks/<task>/   the task ID is the directory name
+├── task.yaml             the definition (admingui schema task)
+├── status.schema         optional: JSON Schema for this task's status.json
+└── run.sh …              anything else the task needs
 ```
+
+A task ID is `[A-Za-z0-9][A-Za-z0-9._-]*`, case-sensitive.
 
 `PROJDIR` is `~/.config/admingui/<project>` unless the project's environment file sets it.
 `admingui validate <project> <task>` checks the definition, the status schema and the
@@ -97,8 +99,12 @@ long_command & wait $!
 Write one JSON object per line to `$ADMINGUI_LOG_FILE`, appending:
 
 ```json
-{"time":"2026-12-18T14:02:12.345678Z","severity_text":"INFO","body":"Fetched 1243 invoices","stage":"fetch","attributes":{"invoice.count":1243}}
+{"time":"2026-12-18T14:02:12.345678Z","severity_text":"INFO",
+ "body":"Fetched 1243 invoices","stage":"fetch",
+ "attributes":{"invoice.count":1243}}
 ```
+
+(One line in the file; shown on three here.)
 
 | Field | |
 |-------|-|
@@ -195,10 +201,10 @@ Copy it next to your script:
 ```python
 import admingui_logging as ag
 
-log = ag.setup()                              # all logging goes to $ADMINGUI_LOG_FILE
-with ag.stage("fetch", "Fetch data"):         # FAILED if the block raises
+log = ag.setup()                       # all logging goes to $ADMINGUI_LOG_FILE
+with ag.stage("fetch", "Fetch data"):  # FAILED if the block raises
     log.info("Fetched %d invoices", n, extra={"invoice.count": n})
-    ag.run_command(["df", "-h"])              # each output line becomes a log record
+    ag.run_command(["df", "-h"])       # each output line is a log record
 ```
 
 It has the same functions as the bash library, `ag.Stopped` for Stop, and logs uncaught

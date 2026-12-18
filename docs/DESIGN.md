@@ -684,7 +684,9 @@ cmd/admingui/            main: GUI (default) and subcommands
                          run | cancel | logs | history | reindex | prune | supervise |
                          validate | schema | init-task | init-example | lib | contract
 internal/xdg/            XDG path resolution
-internal/config/         global config.yaml + project discovery (Viper)
+internal/config/         global config.yaml + project discovery (Viper); edits entries
+internal/yamledit/       edit YAML files in place, keeping comments and unknown keys
+internal/projectadmin/   add, change and remove projects (settings.cfg, config.yaml)
 internal/bashenv/        static evaluation of bash environment files (§4.2)
 internal/project/        Project model, env resolution
 internal/task/           task.yaml loading and validation
@@ -696,7 +698,7 @@ internal/status/         status model, reader, structural validation
 internal/store/          SQLite index, migrations
 internal/watch/          polling file watcher (offset tailing, mtime/size checks)
 internal/workspace/      loads config, all projects and tasks; keeps load errors per entry
-internal/ui/             Fyne app: windows, widgets, view models
+internal/ui/             Fyne app: windows, widgets, view models, menu, help (help/*.md)
 assets/                  embedded schemas, shell lib, examples (go:embed)
 ```
 
@@ -782,6 +784,25 @@ dependency less. Logs are tailed by byte offset, so each poll reads only new dat
 - The run line has **Show latest run** when an older run is pinned from History.
 - No settings dialog yet: the theme and limits come from `config.yaml`, and the reload
   button re-reads the configuration.
+- **Main menu.** *Projects*: New project (Ctrl+N), Edit project (Ctrl+E), Remove
+  project, Reload (Ctrl+R) and Quit (Ctrl+Q, which asks about active runs like closing
+  the window). *Help*: User guide, Task contract and About. The project page has Edit and
+  Remove buttons too. The shortcuts are added to the window's canvas, because Fyne's
+  Linux menu bar only displays them.
+- **Project dialogs** write `settings.cfg` and the project's `config.yaml` entry through
+  `projectadmin`, which edits the YAML in place: comments, key order and settings
+  admingui does not know are kept. A project that fails to load can still be edited, as
+  the dialog reads the files rather than the loaded project. A project cannot be
+  renamed: its name is its folder, and its run history is indexed under it.
+- **Removing a project deletes nothing.** It removes the `config.yaml` entry and renames
+  `<config dir>/<name>/settings.cfg` to `settings.cfg.removed` (`.removed.2`, … if that
+  exists), so discovery no longer finds it. Tasks, the environment file, run history and
+  artifacts stay; renaming the file back restores the project.
+- **Help** is a separate window with a topic list: the user guide in
+  `internal/ui/help/*.md` (embedded, ordered by file name) and the task contract from
+  `assets/TASK_CONTRACT.md`, rendered with Fyne's Markdown support. A test keeps every
+  "Projects > …" and "Help > …" reference pointing at a real menu item, and code lines
+  within 80 characters, as code blocks do not wrap.
 
 ---
 
