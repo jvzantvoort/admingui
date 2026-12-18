@@ -73,6 +73,16 @@ jobs:
           pattern: packages-*
           path: dist
           merge-multiple: true
+      # GitHub replaces "~" in asset names with "." (a pre-release RPM is named
+      # admingui-0.1.0~rc1-1.x86_64.rpm). Rename first, so that SHA256SUMS lists the names
+      # people download. The version inside the RPM keeps the "~", which sorts it before
+      # the final release.
+      - name: Use asset names GitHub keeps
+        working-directory: dist
+        run: |
+          for f in *~*; do
+            if [ -e "$f" ]; then mv -v -- "$f" "${f//\~/.}"; fi
+          done
       - name: Checksums
         working-directory: dist
         run: sha256sum -- * > SHA256SUMS && cat SHA256SUMS
