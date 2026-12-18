@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -233,6 +234,119 @@ func TestExampleCountdown(t *testing.T) {
 	}
 	if !strings.Contains(logText(t, r), "Stopped with") {
 		t.Error("the TERM trap did not log")
+	}
+}
+
+func TestExamplePythonCommand(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	e := newExample(t)
+	tk, r := e.start("python-command", map[string]string{
+		"COMMAND": `sh -c 'echo "out one"; echo "err one" >&2; echo "out two"'`, "VERBOSE": "true"})
+	m := e.wait(r)
+	if m.State != runner.StateSuccess {
+		t.Fatalf("state %s, exit %v, error %q\n%s", m.State, m.ExitCode, m.Error, logText(t, r))
+	}
+	if got := stages(t, tk, r.Dir); got != "prepare=SUCCESS run=SUCCESS report=SUCCESS" {
+		t.Errorf("stages: %s", got)
+	}
+	logs := logText(t, r)
+	for _, want := range []string{
+		"INFO [prepare] Running sh map[argv:[sh -c",
+		"DEBUG [prepare] Python 3.",
+		"INFO [run] out one map[logger:python-command stream:stdout]",
+		"WARN [run] err one map[logger:python-command stream:stderr]",
+		"INFO [run] out two",
+		"INFO [report] sh printed 3 lines",
+		"stdout.lines:2",
+		"WARN [report] 1 line was printed on stderr",
+	} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("log lacks %q:\n%s", want, logs)
+		}
+	}
+	if strings.Contains(logs, "console") || strings.Contains(logs, "Traceback") {
+		t.Errorf("unexpected console output:\n%s", logs)
+	}
+	out, err := os.ReadFile(filepath.Join(m.ArtifactDir, "output.log"))
+	if err != nil || len(strings.Split(strings.TrimSpace(string(out)), "\n")) != 3 {
+		t.Errorf("output.log = %q, %v", out, err)
+	}
+	b, _ := os.ReadFile(filepath.Join(r.Dir, runner.StatusFile))
+	if st, err := status.Parse(b); err != nil || st.Message != "sh: 3 lines of output" ||
+		st.Progress == nil || *st.Progress != 1 {
+		t.Errorf("status.json: %s, %v", b, err)
+	}
+
+	// The command fails: its exit status is the run's.
+	_, r = e.start("python-command", map[string]string{"COMMAND": "sh -c 'exit 3'"})
+	if m := e.wait(r); m.State != runner.StateFailed || *m.ExitCode != 3 {
+		t.Errorf("exit 3: %s %v\n%s", m.State, m.ExitCode, logText(t, r))
+	}
+	if got := stages(t, tk, r.Dir); got != "prepare=SUCCESS run=FAILED report=SKIPPED" {
+		t.Errorf("stages: %s", got)
+	}
+	if !strings.Contains(logText(t, r), "ERROR [run] sh failed with exit status 3") {
+		t.Errorf("no error record:\n%s", logText(t, r))
+	}
+
+	// Unusable commands fail in prepare (2) or run (127), with a FATAL record.
+	for cmd, want := range map[string]string{
+		"'unterminated":      "prepare=FAILED run=PENDING report=PENDING 2",
+		"/no/such/command x": "prepare=SUCCESS run=FAILED report=PENDING 127",
+	} {
+		_, r = e.start("python-command", map[string]string{"COMMAND": cmd})
+		m := e.wait(r)
+		if got := fmt.Sprintf("%s %d", stages(t, tk, r.Dir), *m.ExitCode); got != want {
+			t.Errorf("%s: got %s, want %s\n%s", cmd, got, want, logText(t, r))
+		}
+		if !strings.Contains(logText(t, r), "FATAL") {
+			t.Errorf("%s: no FATAL record:\n%s", cmd, logText(t, r))
+		}
+	}
+
+	// Stop: SIGTERM raises Stopped; the stage ends FAILED and the run CANCELLED.
+	_, r = e.start("python-command", map[string]string{"COMMAND": "sh -c 'echo started; sleep 30'"})
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(logText(t, r), "INFO [run] started") { // the command's output
+		if time.Now().After(deadline) {
+			t.Fatalf("the command did not start:\n%s", logText(t, r))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	stopped := time.Now()
+	if err := runner.Cancel(r.Dir); err != nil {
+		t.Fatal(err)
+	}
+	m = e.wait(r)
+	if m.State != runner.StateCancelled || time.Since(stopped) > 1500*time.Millisecond {
+		t.Errorf("cancel: %s after %v", m.State, time.Since(stopped))
+	}
+	if got := stages(t, tk, r.Dir); got != "prepare=SUCCESS run=FAILED report=PENDING" {
+		t.Errorf("stages: %s", got)
+	}
+	if !strings.Contains(logText(t, r), "WARN [run] Stopped") {
+		t.Errorf("no Stopped record:\n%s", logText(t, r))
+	}
+
+	// Stop at any moment, also while a stage starts or a log line is written: no stage
+	// is left RUNNING.
+	for i := 0; i < 8; i++ {
+		_, r = e.start("python-command", map[string]string{"COMMAND": "sleep 30"})
+		time.Sleep(time.Duration(i) * 15 * time.Millisecond)
+		if err := runner.Cancel(r.Dir); err != nil {
+			t.Fatal(err)
+		}
+		if m := e.wait(r); m.State != runner.StateCancelled {
+			t.Errorf("stop after %d ms: %s", i*15, m.State)
+		}
+		if _, err := os.Stat(filepath.Join(r.Dir, runner.StatusFile)); err != nil {
+			continue // stopped before the first status
+		}
+		if got := stages(t, tk, r.Dir); strings.Contains(got, "RUNNING") {
+			t.Errorf("stop after %d ms: stages %s\n%s", i*15, got, logText(t, r))
+		}
 	}
 }
 

@@ -186,6 +186,24 @@ admingui lib > /tmp/admingui.sh
 ADMINGUI_LIB=/tmp/admingui.sh ADMINGUI_ARTIFACT_DIR=/tmp WHO=me ./run.sh
 ```
 
+### Python
+
+The example task `hello/python-command` (`admingui init-example`) includes
+`admingui_logging.py`, a module for Python tasks that uses only the standard library.
+Copy it next to your script:
+
+```python
+import admingui_logging as ag
+
+log = ag.setup()                              # all logging goes to $ADMINGUI_LOG_FILE
+with ag.stage("fetch", "Fetch data"):         # FAILED if the block raises
+    log.info("Fetched %d invoices", n, extra={"invoice.count": n})
+    ag.run_command(["df", "-h"])              # each output line becomes a log record
+```
+
+It has the same functions as the bash library, `ag.Stopped` for Stop, and logs uncaught
+exceptions with their stack trace.
+
 ## 9. Files for editors
 
 Every format has a JSON Schema (`admingui schema [name]`; installed in
