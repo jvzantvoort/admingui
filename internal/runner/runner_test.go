@@ -362,7 +362,7 @@ echo done`), nil)
 		}
 		if err := syscall.Kill(pid, 0); err == nil {
 			t.Errorf("%s (pid %d) is still running", name, pid)
-			syscall.Kill(pid, syscall.SIGKILL)
+			_ = syscall.Kill(pid, syscall.SIGKILL)
 		}
 	}
 	notes := consoleText(t, r, "admingui")

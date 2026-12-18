@@ -1,0 +1,21 @@
+# golangci-lint v2 configuration. Run locally with: make lint-full
+version: "2"
+
+linters:
+  # The standard set (errcheck, govet, ineffassign, staticcheck, unused) plus:
+  enable:
+    - errorlint    # errors compared or type-asserted without errors.Is/As
+    - misspell
+    - nolintlint   # //nolint comments must name a linter and still be needed
+    - unconvert
+    - copyloopvar
+  exclusions:
+    presets:
+      # Close, Remove and fmt.Fprint* errors may be ignored where nothing can be done
+      # about them. Writes that matter check Close explicitly (writeFileAtomic).
+      - std-error-handling
+      - common-false-positives
+
+formatters:
+  enable:
+    - gofmt

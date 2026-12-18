@@ -118,11 +118,11 @@ func (s *Store) migrate() error {
 		}
 		// user_version is transactional in SQLite, so a failed migration leaves no trace.
 		if _, err := tx.Exec(m.sql); err != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 			return fmt.Errorf("migration %s: %w", m.name, err)
 		}
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", m.version)); err != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 			return err
 		}
 		if err := tx.Commit(); err != nil {
@@ -308,7 +308,7 @@ func (s *Store) SyncTask(p *project.Project, taskID string) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollback(tx)
 	seen := map[string]bool{}
 	for _, m := range metas {
 		if m.Project != p.Name || m.Task != taskID {
@@ -356,7 +356,7 @@ func (s *Store) Reindex(projects []*project.Project) (ReindexStats, error) {
 	if err != nil {
 		return st, err
 	}
-	defer tx.Rollback()
+	defer rollback(tx)
 	if _, err := tx.Exec(`DELETE FROM runs`); err != nil {
 		return st, err
 	}
@@ -439,3 +439,7 @@ func (s *Store) Prune(p *project.Project, taskID string, keep int, dryRun bool) 
 	}
 	return pruned, nil
 }
+
+// rollback ends a transaction that was not committed. After a Commit it returns
+// sql.ErrTxDone, which is expected and ignored.
+func rollback(tx *sql.Tx) { _ = tx.Rollback() }

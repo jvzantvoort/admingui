@@ -297,7 +297,7 @@ func (e *evaluator) expand(parts []part, mode tildeMode, ctx execContext, line i
 			for j := 0; j < len(text); {
 				if tildeOK && text[j] == '~' {
 					k := j + 1
-					for k < len(text) && text[k] != '/' && !(mode == tildeAssign && text[k] == ':') {
+					for k < len(text) && text[k] != '/' && (mode != tildeAssign || text[k] != ':') {
 						k++
 					}
 					tildeOK = false
