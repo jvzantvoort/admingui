@@ -85,6 +85,11 @@ ui:
   theme: dark
   log_max_lines: 1000
   history_keep: 30
+sources:
+  - name: bash
+    url: gh:jvzantvoort/admingui-task-bash
+  - name: python
+    url: gh:jvzantvoort/admingui-task-python
 `)
 	cfg, err := Load(d, func(k string) string {
 		if k == "WORK" {
@@ -110,16 +115,24 @@ ui:
 	if cfg.UI.Theme != "dark" || cfg.UI.LogMaxLines != 1000 || cfg.UI.HistoryKeep != 30 || len(cfg.Warnings) != 0 {
 		t.Errorf("ui = %+v, warnings %v", cfg.UI, cfg.Warnings)
 	}
+	if len(cfg.Sources) != 2 || cfg.Sources[0].Name != "bash" ||
+		cfg.Sources[0].URL != "gh:jvzantvoort/admingui-task-bash" ||
+		cfg.Sources[1].Name != "python" {
+		t.Errorf("sources = %+v", cfg.Sources)
+	}
 }
 
 func TestGlobalConfigErrors(t *testing.T) {
 	for name, content := range map[string]string{
-		"bad yaml":       "projects: [",
-		"bad name":       "projects:\n  - name: ../evil\n",
-		"duplicate":      "projects:\n  - name: a\n  - name: a\n",
-		"bad theme":      "ui:\n  theme: purple\n",
-		"bad line count": "ui:\n  log_max_lines: 0\n",
-		"bad history":    "ui:\n  history_keep: -1\n",
+		"bad yaml":            "projects: [",
+		"bad name":            "projects:\n  - name: ../evil\n",
+		"duplicate":           "projects:\n  - name: a\n  - name: a\n",
+		"bad theme":           "ui:\n  theme: purple\n",
+		"bad line count":      "ui:\n  log_max_lines: 0\n",
+		"bad history":         "ui:\n  history_keep: -1\n",
+		"missing source name": "sources:\n  - url: gh:example/template\n",
+		"missing source url":  "sources:\n  - name: example\n",
+		"duplicate source":    "sources:\n  - name: example\n    url: one\n  - name: example\n    url: two\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := testDirs(t)

@@ -42,6 +42,12 @@ type ProjectRef struct {
 	ConfigurationFileSet bool
 }
 
+// TemplateSource is a Copier source that can be used to create tasks.
+type TemplateSource struct {
+	Name string
+	URL  string
+}
+
 // UI holds user-interface settings.
 type UI struct {
 	Theme       string // system, light or dark
@@ -52,6 +58,7 @@ type UI struct {
 // Config is the global configuration.
 type Config struct {
 	Projects []ProjectRef // sorted by name
+	Sources  []TemplateSource
 	UI       UI
 	Warnings []string
 }
@@ -119,7 +126,7 @@ func discover(dirs xdg.Dirs) ([]ProjectRef, error) {
 	return refs, nil
 }
 
-var knownGlobalKeys = []string{"projects", "ui", "ui.theme", "ui.log_max_lines", "ui.history_keep"}
+var knownGlobalKeys = []string{"projects", "ui", "ui.theme", "ui.log_max_lines", "ui.history_keep", "sources"}
 
 func readGlobal(cfg *Config, dirs xdg.Dirs, path string, getenv func(string) string) ([]ProjectRef, error) {
 	v := viper.New()
@@ -129,7 +136,7 @@ func readGlobal(cfg *Config, dirs xdg.Dirs, path string, getenv func(string) str
 		return nil, fmt.Errorf("config: %s: %w", path, err)
 	}
 	for _, k := range v.AllKeys() {
-		if !slices.Contains(knownGlobalKeys, k) {
+		if !slices.Contains(knownGlobalKeys, k) && !strings.HasPrefix(k, "sources.") {
 			cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("%s: unknown setting %q", path, k))
 		}
 	}
@@ -154,6 +161,29 @@ func readGlobal(cfg *Config, dirs xdg.Dirs, path string, getenv func(string) str
 		} else {
 			return nil, fmt.Errorf("config: %s: ui.log_max_lines must be a positive number", path)
 		}
+	}
+
+	var sources []struct {
+		Name string `mapstructure:"name"`
+		URL  string `mapstructure:"url"`
+	}
+	if err := v.UnmarshalKey("sources", &sources); err != nil {
+		return nil, fmt.Errorf("config: %s: sources: %w", path, err)
+	}
+	seenSources := map[string]bool{}
+	for i, source := range sources {
+		where := fmt.Sprintf("config: %s: sources[%d]", path, i)
+		if source.Name == "" {
+			return nil, fmt.Errorf("%s: source name is required", where)
+		}
+		if source.URL == "" {
+			return nil, fmt.Errorf("%s: source url is required", where)
+		}
+		if seenSources[source.Name] {
+			return nil, fmt.Errorf("%s: source %q is listed twice", where, source.Name)
+		}
+		seenSources[source.Name] = true
+		cfg.Sources = append(cfg.Sources, TemplateSource{Name: source.Name, URL: source.URL})
 	}
 
 	var raw []struct {

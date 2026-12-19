@@ -22,7 +22,9 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/jvzantvoort/admingui/internal/bashenv"
+	"github.com/jvzantvoort/admingui/internal/copier"
 	"github.com/jvzantvoort/admingui/internal/runner"
+	"github.com/jvzantvoort/admingui/internal/secrets"
 	"github.com/jvzantvoort/admingui/internal/store"
 	"github.com/jvzantvoort/admingui/internal/workspace"
 	"github.com/jvzantvoort/admingui/internal/xdg"
@@ -79,14 +81,16 @@ func Run(opts Options) error {
 
 // gui is the main window's state.
 type gui struct {
-	app     fyne.App
-	win     fyne.Window
-	ws      *workspace.Workspace
-	db      *store.Store
-	opts    Options
-	starter *runner.Starter
-	reload  func() (*workspace.Workspace, error)
-	now     func() time.Time
+	app         fyne.App
+	win         fyne.Window
+	ws          *workspace.Workspace
+	db          *store.Store
+	opts        Options
+	starter     *runner.Starter
+	secretStore secrets.Store
+	copier      *copier.Runner
+	reload      func() (*workspace.Workspace, error)
+	now         func() time.Time
 	// do runs a function on the Fyne thread: fyne.Do. Tests replace it, because the
 	// test driver runs fyne.Do functions on the calling goroutine.
 	do func(func())
@@ -101,6 +105,7 @@ type gui struct {
 	help *helpWindow // the open help window
 
 	lastProjectForm *projectForm // the newest project dialog, for the tests
+	lastTaskForm    *taskForm    // the newest task dialog, for the tests
 
 	tree      *widget.Tree
 	right     *fyne.Container
@@ -110,7 +115,7 @@ type gui struct {
 }
 
 func newGUI(a fyne.App, w fyne.Window, ws *workspace.Workspace, db *store.Store, opts Options) *gui {
-	g := &gui{app: a, win: w, ws: ws, db: db, opts: opts, starter: &runner.Starter{}, now: time.Now, do: fyne.Do,
+	g := &gui{app: a, win: w, ws: ws, db: db, opts: opts, starter: &runner.Starter{Secrets: secrets.New()}, secretStore: secrets.New(), copier: copier.New(ws.Dirs), now: time.Now, do: fyne.Do,
 		latest: map[string]map[string]store.Run{}, active: map[string]runner.State{}}
 	if t := themeFor(ws.Config.UI.Theme); t != nil {
 		a.Settings().SetTheme(t)

@@ -12,6 +12,7 @@ import (
 	"github.com/jvzantvoort/admingui/assets"
 	"github.com/jvzantvoort/admingui/internal/params"
 	"github.com/jvzantvoort/admingui/internal/project"
+	"github.com/jvzantvoort/admingui/internal/secrets"
 	"github.com/jvzantvoort/admingui/internal/task"
 )
 
@@ -27,6 +28,8 @@ type Starter struct {
 	Environ []string
 	// Grace is the time between SIGTERM and SIGKILL. Default: DefaultGrace.
 	Grace time.Duration
+	// Secrets supplies project secrets. When nil, configured secrets cause Start to fail.
+	Secrets secrets.Store
 	// Now returns the current time. Default: time.Now.
 	Now func() time.Time
 }
@@ -140,8 +143,13 @@ func (s *Starter) Start(req Request) (*Run, error) {
 	if base == nil {
 		base = os.Environ()
 	}
-	env, err := runEnv{run: id, dir: run.Dir, artDir: artDir, proj: req.Project, task: req.Task, params: values}.environ(base)
+	env, err := runEnv{run: id, dir: run.Dir, artDir: artDir, proj: req.Project, task: req.Task, params: values, secrets: s.Secrets}.environ(base)
 	if err != nil {
+		meta.State = StateFailed
+		meta.Error = "preparing the task environment: " + err.Error()
+		ended := now().UTC()
+		meta.EndedAt = &ended
+		_ = writeMeta(run.Dir, meta)
 		return nil, err
 	}
 	if err := s.spawn(run.Dir, env); err != nil {

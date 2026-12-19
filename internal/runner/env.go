@@ -9,6 +9,7 @@ import (
 
 	"github.com/jvzantvoort/admingui/internal/params"
 	"github.com/jvzantvoort/admingui/internal/project"
+	"github.com/jvzantvoort/admingui/internal/secrets"
 	"github.com/jvzantvoort/admingui/internal/task"
 )
 
@@ -30,12 +31,13 @@ func (b *envBuilder) set(name, value string) {
 
 // runEnv is everything the supervisor's environment needs for one run.
 type runEnv struct {
-	run    RunID
-	dir    string // run dir
-	artDir string
-	proj   *project.Project
-	task   *task.Task
-	params []params.Value
+	run     RunID
+	dir     string // run dir
+	artDir  string
+	proj    *project.Project
+	task    *task.Task
+	params  []params.Value
+	secrets secrets.Store
 }
 
 // traceParent builds a W3C traceparent with the run ID as trace ID and a random root span.
@@ -63,6 +65,16 @@ func (r runEnv) environ(base []string) ([]string, error) {
 	}
 	for _, e := range r.proj.Env {
 		b.set(e.Name, e.Value)
+	}
+	for _, secret := range r.proj.Secrets {
+		if r.secrets == nil {
+			return nil, fmt.Errorf("project secret %s: no keyring store configured", secret.Name)
+		}
+		value, err := r.secrets.Get(r.proj.Name, secret.Key)
+		if err != nil {
+			return nil, fmt.Errorf("project secret %s: %w", secret.Name, err)
+		}
+		b.set(secret.Name, value)
 	}
 	for _, e := range r.task.Env {
 		b.set(e.Name, e.Value)

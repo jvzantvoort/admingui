@@ -63,6 +63,10 @@ admingui validate [project [task]]
 Checks all projects, one project or one task, and shows the folders and settings they
 resolve to.
 
+The GUI equivalent of `init-task` is **Projects > Add task…**. It uses the Copier
+sources configured in `~/.config/admingui/config.yaml` and the Copier executable at
+`~/.cache/admingui/venv/bin/copier`.
+
 ## For task authors
 
 ```
