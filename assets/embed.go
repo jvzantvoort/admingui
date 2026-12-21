@@ -17,7 +17,11 @@ import (
 	"text/template"
 )
 
+// The Python package's __init__.py is named, as a directory pattern leaves out files
+// that start with "_" or ".".
+//
 //go:embed schemas/*.schema.json lib/admingui.sh examples templates TASK_CONTRACT.md
+//go:embed examples/hello/tasks/python-command/admingui/__init__.py
 var files embed.FS
 
 // FS returns the embedded files, rooted at this directory (schemas/…, lib/…).

@@ -1,7 +1,8 @@
 """Run a command and log its output with Python's logging module.
 
-Shows admingui_logging (next to this file): stages, log records with attributes, a
-command's output as log records, an artifact, failure and Stop.
+Shows the admingui package (python-admingui, in admingui/ next to this file): stages,
+log records with attributes, a command's output as log records, an artifact, failure
+and Stop.
 """
 
 import logging
@@ -11,7 +12,7 @@ import platform
 import shlex
 import sys
 
-import admingui_logging as ag
+import admingui as ag
 
 verbose = os.environ.get("VERBOSE") == "true"
 log = ag.setup(level=logging.DEBUG if verbose else logging.INFO)
