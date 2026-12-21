@@ -5,27 +5,31 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/jvzantvoort/admingui/internal/xdg"
 )
 
-// StandardAnswers are the names shared by all task templates.
+// The answers the GUI knows itself. Task ID, name and description are asked of
+// every source; the project name is filled in for templates that ask for it.
+// Every other answer comes from the template's own questions (see ReadQuestions).
 const (
-	AnswerProject        = "project_name"
-	AnswerTaskID         = "task_id"
-	AnswerTaskName       = "task_name"
-	AnswerDescription    = "task_description"
-	AnswerDefaultCommand = "default_command"
-	AnswerDefaultTarget  = "default_target"
+	AnswerProject     = "project_name"
+	AnswerTaskID      = "task_id"
+	AnswerTaskName    = "task_name"
+	AnswerDescription = "task_description"
 )
 
-// Runner invokes Copier. Command may be overridden by tests or distributions.
+// Runner invokes Copier. Command and Git may be overridden by tests or
+// distributions; an empty Git means "git" from PATH.
 type Runner struct {
 	Command string
+	Git     string
 	Environ []string
 }
 
@@ -34,7 +38,8 @@ func New(dirs xdg.Dirs) *Runner {
 	return &Runner{Command: filepath.Join(dirs.Cache, "venv", "bin", "copier")}
 }
 
-// Copy renders source into destination without prompting.
+// Copy renders source into destination without prompting. Every answer is
+// passed; questions without an answer get their default.
 func (r *Runner) Copy(ctx context.Context, source, destination string, answers map[string]string) error {
 	if strings.TrimSpace(source) == "" {
 		return errors.New("copier source is empty")
@@ -46,10 +51,8 @@ func (r *Runner) Copy(ctx context.Context, source, destination string, answers m
 		return fmt.Errorf("copier executable %s is unavailable: %w", r.Command, err)
 	}
 	args := []string{"copy", "--defaults"}
-	for _, key := range []string{AnswerProject, AnswerTaskID, AnswerTaskName, AnswerDescription, AnswerDefaultCommand, AnswerDefaultTarget} {
-		if value, ok := answers[key]; ok {
-			args = append(args, "--data", key+"="+value)
-		}
+	for _, key := range slices.Sorted(maps.Keys(answers)) {
+		args = append(args, "--data", key+"="+answers[key])
 	}
 	args = append(args, source, destination)
 	cmd := exec.CommandContext(ctx, r.Command, args...)

@@ -20,8 +20,10 @@ sources:
     url: gh:jvzantvoort/admingui-task-python
 ```
 
-The GUI supplies the standard answers `project_name`, `task_id`, `task_name`,
-`task_description`, `default_command`, and `default_target` to every source. Copier is
+The form always asks for the task ID, name and description (`task_id`, `task_name`,
+`task_description`) and fills in `project_name`. Below them are the other questions of
+the source's `copier.yml`, with their help and defaults; leave a field with a computed
+default empty to let the template fill it in. Copier is
 run from `~/.cache/admingui/venv/bin/copier`; install it there before adding a task.
 Then edit `task.yaml` (and `run.sh` or `run.py`) as needed.
 

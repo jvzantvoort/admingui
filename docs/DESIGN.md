@@ -111,10 +111,16 @@ ui:
 ```
 
 The GUI's **Projects > Add task…** action renders one of these Copier sources into the
-selected project's task directory. All sources receive the same answer names:
-`project_name`, `task_id`, `task_name`, `task_description`, `default_command`, and
-`default_target`. Copier is executed from `$XDG_CACHE_HOME/admingui/venv/bin/copier`
-(normally `~/.cache/admingui/venv/bin/copier`) with prompting disabled.
+selected project's task directory. Every source is asked for `task_id`, `task_name` and
+`task_description` (all three required), and gets `project_name`. The rest of the form
+is built from the source's own `copier.yml` (or `copier.yaml`, with document-level
+`!include`): its questions in order, by type (text, bool, choice, multiselect, secret,
+multiline). A Git source (including Copier's `gh:`/`gl:` shortcuts) is cloned to read it,
+at its latest version tag like Copier; a local directory is read as it is. Jinja is not
+evaluated: a question with a templated default is left to Copier when its field is
+empty, and one with `when: false` is not shown. Copier is executed from
+`$XDG_CACHE_HOME/admingui/venv/bin/copier` (normally `~/.cache/admingui/venv/bin/copier`)
+with prompting disabled.
 
 ### 4.2 Environment file
 

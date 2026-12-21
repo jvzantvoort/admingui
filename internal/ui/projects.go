@@ -2,12 +2,15 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -95,12 +98,143 @@ func (g *gui) newProject() {
 	g.projectDialog(nil, projectadmin.Spec{})
 }
 
+// taskForm is the Add task dialog. Task ID, name and description are always
+// asked; the other fields are the questions of the chosen source's copier.yml.
 type taskForm struct {
-	source, id, name, description, command *widget.Entry
-	problem                                *widget.Label
-	save                                   *widget.Button
-	dialog                                 dialog.Dialog
+	source                *widget.Select
+	id, name, description *widget.Entry
+	form                  *widget.Form
+	base                  []*widget.FormItem // the fields every source gets
+	fields                []*answerField     // the source's own questions
+	status, problem       *widget.Label
+	save                  *widget.Button
+	dialog                dialog.Dialog
+	loads                 int  // counts question loads; a late answer of an older one is dropped
+	ready                 bool // the questions of the chosen source are shown
 }
+
+// answerField is the input for one of a template's questions.
+type answerField struct {
+	q      copier.Question
+	entry  *widget.Entry
+	check  *widget.Check
+	choice *widget.Select
+	multi  *widget.CheckGroup
+}
+
+func newAnswerField(q copier.Question) *answerField {
+	a := &answerField{q: q}
+	switch {
+	case q.Type == "bool":
+		a.check = widget.NewCheck("", nil)
+		a.check.SetChecked(q.Default == "true" || q.Default == "True" || q.Default == "yes")
+	case len(q.Choices) > 0 && q.Multiselect:
+		a.multi = widget.NewCheckGroup(choiceLabels(q.Choices), nil)
+		var selected []string
+		for _, c := range q.Choices {
+			if slices.Contains(q.DefaultList, c.Value) {
+				selected = append(selected, c.Label)
+			}
+		}
+		a.multi.SetSelected(selected)
+	case len(q.Choices) > 0:
+		a.choice = widget.NewSelect(choiceLabels(q.Choices), nil)
+		for _, c := range q.Choices {
+			if !q.DefaultTemplated && c.Value == q.Default {
+				a.choice.SetSelected(c.Label)
+			}
+		}
+	default:
+		if q.Secret {
+			a.entry = widget.NewPasswordEntry()
+		} else if q.Multiline || q.Type == "yaml" || q.Type == "json" {
+			a.entry = widget.NewMultiLineEntry()
+			a.entry.SetMinRowsVisible(3)
+		} else {
+			a.entry = widget.NewEntry()
+		}
+		if q.DefaultTemplated {
+			a.entry.SetPlaceHolder("(computed by the template)")
+		} else {
+			a.entry.SetText(q.Default)
+		}
+		if q.Placeholder != "" && !isTemplate(q.Placeholder) {
+			a.entry.SetPlaceHolder(q.Placeholder)
+		}
+	}
+	return a
+}
+
+func isTemplate(s string) bool { return strings.Contains(s, "{{") || strings.Contains(s, "{%") }
+
+func choiceLabels(cs []copier.Choice) []string {
+	labels := make([]string, len(cs))
+	for i, c := range cs {
+		labels[i] = c.Label
+	}
+	return labels
+}
+
+func choiceValue(cs []copier.Choice, label string) string {
+	for _, c := range cs {
+		if c.Label == label {
+			return c.Value
+		}
+	}
+	return label
+}
+
+func (a *answerField) widget() fyne.CanvasObject {
+	switch {
+	case a.check != nil:
+		return a.check
+	case a.multi != nil:
+		return a.multi
+	case a.choice != nil:
+		return a.choice
+	}
+	return a.entry
+}
+
+// value is the answer to pass to Copier; ok is false to leave the question to
+// its default (an empty field, or no choice made).
+func (a *answerField) value() (string, bool) {
+	switch {
+	case a.check != nil:
+		return strconv.FormatBool(a.check.Checked), true
+	case a.multi != nil:
+		values := make([]string, len(a.multi.Selected))
+		for i, label := range a.multi.Selected {
+			values[i] = choiceValue(a.q.Choices, label)
+		}
+		out, _ := json.Marshal(values) // a YAML flow list, as Copier wants it
+		return string(out), true
+	case a.choice != nil:
+		if a.choice.Selected == "" {
+			return "", false
+		}
+		return choiceValue(a.q.Choices, a.choice.Selected), true
+	}
+	if a.entry.Text == "" {
+		return "", false
+	}
+	return a.entry.Text, true
+}
+
+func (a *answerField) item() *widget.FormItem {
+	label := a.q.Name
+	hint := a.q.Help
+	if a.q.DefaultTemplated && a.entry != nil {
+		hint = strings.TrimSpace(hint + " Leave empty for the template's default.")
+	}
+	if a.q.Conditional {
+		hint = strings.TrimSpace(hint + " Only used when the template asks for it.")
+	}
+	return &widget.FormItem{Text: label, Widget: a.widget(), HintText: hint}
+}
+
+// questionsHandledByForm are answered by the fixed fields or filled in by admingui.
+var questionsHandledByForm = []string{copier.AnswerProject, copier.AnswerTaskID, copier.AnswerTaskName, copier.AnswerDescription}
 
 func (g *gui) addTask() {
 	p, ok := g.selectedProject()
@@ -112,18 +246,17 @@ func (g *gui) addTask() {
 		return
 	}
 	f := &taskForm{
-		source:      widget.NewEntry(),
 		id:          widget.NewEntry(),
 		name:        widget.NewEntry(),
 		description: widget.NewMultiLineEntry(),
-		command:     widget.NewEntry(),
+		status:      widget.NewLabel(""),
 		problem:     widget.NewLabel(""),
 	}
-	f.source.SetPlaceHolder("Choose a task source")
 	f.id.SetPlaceHolder("daily-report")
 	f.name.SetPlaceHolder("Daily report")
 	f.description.SetMinRowsVisible(2)
-	f.command.SetPlaceHolder("Default command or target")
+	f.status.Wrapping = fyne.TextWrapWord
+	f.status.Hide()
 	f.problem.Importance = widget.DangerImportance
 	f.problem.Wrapping = fyne.TextWrapWord
 	f.problem.Hide()
@@ -131,92 +264,180 @@ func (g *gui) addTask() {
 	for i, source := range g.ws.Config.Sources {
 		sourceNames[i] = source.Name
 	}
-	source := widget.NewSelect(sourceNames, func(name string) { f.source.SetText(name) })
-	source.SetSelected(sourceNames[0])
-	f.source.SetText(sourceNames[0])
-	generatedName := taskDisplayName("task")
-	f.name.SetText(generatedName)
+	generatedName := ""
 	f.id.OnChanged = func(value string) {
 		if f.name.Text == generatedName {
-			generatedName = taskDisplayName(value)
+			generatedName = taskDisplayName(strings.TrimSpace(value))
 			f.name.SetText(generatedName)
 		}
 	}
-	form := widget.NewForm(
-		&widget.FormItem{Text: "Source", Widget: source, HintText: "A Copier template configured in config.yaml."},
-		&widget.FormItem{Text: "Task ID", Widget: f.id, HintText: "Letters, digits, \".\", \"_\" and \"-\"."},
-		&widget.FormItem{Text: "Task name", Widget: f.name},
-		&widget.FormItem{Text: "Description", Widget: f.description},
-		&widget.FormItem{Text: "Default command / target", Widget: f.command,
-			HintText: "Passed to every source as the standard default_command and default_target answer."},
-	)
-	f.save = widget.NewButtonWithIcon("Create", theme.ConfirmIcon(), nil)
-	f.save.Importance = widget.HighImportance
-	f.save.OnTapped = func() {
-		f.problem.Hide()
-		id := strings.TrimSpace(f.id.Text)
-		if !task.ValidID(id) {
-			f.problem.SetText("Use a valid task ID: letters, digits, \".\", \"_\" and \"-\", starting with a letter or digit.")
-			f.problem.Show()
-			return
-		}
-		if _, err := os.Lstat(p.Project.TaskDir(id)); err == nil {
-			f.problem.SetText(fmt.Sprintf("Task %q already exists.", id))
-			f.problem.Show()
-			return
-		} else if !errors.Is(err, os.ErrNotExist) {
-			f.problem.SetText(fmt.Sprintf("Cannot use task directory: %v", err))
-			f.problem.Show()
-			return
-		}
-		var selected config.TemplateSource
-		for _, candidate := range g.ws.Config.Sources {
-			if candidate.Name == f.source.Text {
-				selected = candidate
-				break
-			}
-		}
-		if selected.URL == "" {
-			f.problem.SetText("Choose a task source.")
-			f.problem.Show()
-			return
-		}
-		answers := map[string]string{
-			copier.AnswerProject:        p.Name(),
-			copier.AnswerTaskID:         id,
-			copier.AnswerTaskName:       strings.TrimSpace(f.name.Text),
-			copier.AnswerDescription:    strings.TrimSpace(f.description.Text),
-			copier.AnswerDefaultCommand: strings.TrimSpace(f.command.Text),
-			copier.AnswerDefaultTarget:  strings.TrimSpace(f.command.Text),
-		}
-		if answers[copier.AnswerTaskName] == "" {
-			answers[copier.AnswerTaskName] = taskDisplayName(id)
-		}
-		// Copier task sources create their own <task_id>/ directory. Render into
-		// the tasks parent, otherwise the task is nested one level too deep.
-		if err := g.copier.Copy(context.Background(), selected.URL, p.Project.TasksDir(), answers); err != nil {
-			f.problem.SetText(err.Error())
-			f.problem.Show()
-			return
-		}
-		if _, err := task.Load(p.Project, id); err != nil {
-			f.problem.SetText(fmt.Sprintf("The generated task does not load: %v", err))
-			f.problem.Show()
-			return
-		}
-		f.dialog.Hide()
-		g.selected = ""
-		g.doReload()
-		g.tree.Select("t:" + p.Name() + "/" + id)
+	f.base = []*widget.FormItem{
+		{Text: "Task ID", Widget: f.id, HintText: "Letters, digits, \".\", \"_\" and \"-\"."},
+		{Text: "Task name", Widget: f.name},
+		{Text: "Description", Widget: f.description},
 	}
+	f.source = widget.NewSelect(sourceNames, func(name string) { g.loadTaskQuestions(f, name) })
+	f.form = widget.NewForm(f.formItems()...)
+	f.save = widget.NewButtonWithIcon("Create", theme.ConfirmIcon(), func() { g.createTask(p, f) })
+	f.save.Importance = widget.HighImportance
 	cancel := widget.NewButton("Cancel", func() { f.dialog.Hide() })
 	f.dialog = dialog.NewCustomWithoutButtons("Add task to "+p.DisplayName(), container.NewBorder(nil,
-		container.NewVBox(f.problem, container.NewHBox(layoutSpacer(), cancel, f.save)), nil, nil,
-		container.NewVScroll(form)), g.win)
+		container.NewVBox(f.status, f.problem, container.NewHBox(layoutSpacer(), cancel, f.save)), nil, nil,
+		container.NewVScroll(f.form)), g.win)
 	f.dialog.Resize(fyne.NewSize(680, 560))
+	f.source.SetSelected(sourceNames[0]) // loads its questions
 	f.dialog.Show()
 	g.lastTaskForm = f
 	g.win.Canvas().Focus(f.id)
+}
+
+func (f *taskForm) formItems() []*widget.FormItem {
+	items := []*widget.FormItem{{Text: "Source", Widget: f.source, HintText: "A Copier template configured in config.yaml."}}
+	items = append(items, f.base...)
+	for _, a := range f.fields {
+		items = append(items, a.item())
+	}
+	return items
+}
+
+// loadTaskQuestions reads the questions of the named source in the background
+// (a Git source is cloned) and shows them in the form.
+func (g *gui) loadTaskQuestions(f *taskForm, name string) {
+	var source config.TemplateSource
+	for _, candidate := range g.ws.Config.Sources {
+		if candidate.Name == name {
+			source = candidate
+		}
+	}
+	f.loads++
+	load := f.loads
+	f.ready = false
+	f.save.Disable()
+	f.fields = nil
+	f.form.Items = f.formItems()
+	f.form.Refresh()
+	f.problem.Hide()
+	f.status.SetText("Reading the questions of " + source.URL + "…")
+	f.status.Show()
+	run := g.copier
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		qs, err := run.Questions(ctx, source.URL)
+		g.do(func() {
+			if load != f.loads {
+				return
+			}
+			f.status.Hide()
+			if err != nil {
+				f.problem.SetText(fmt.Sprintf("Cannot read the questions of %s: %v", source.Name, err))
+				f.problem.Show()
+				return
+			}
+			g.showTaskQuestions(f, qs)
+		})
+	}()
+}
+
+// showTaskQuestions puts the template's questions in the form. Its help and
+// literal defaults for the fixed fields are used as hints and starting values.
+func (g *gui) showTaskQuestions(f *taskForm, qs []copier.Question) {
+	f.base[0].HintText = "Letters, digits, \".\", \"_\" and \"-\"."
+	f.base[1].HintText, f.base[2].HintText = "", ""
+	for _, q := range qs {
+		switch q.Name {
+		case copier.AnswerTaskID:
+			if q.Help != "" {
+				f.base[0].HintText = q.Help + ". " + f.base[0].HintText
+			}
+			if q.HasLiteralDefault() {
+				f.id.SetPlaceHolder(q.Default)
+			}
+		case copier.AnswerTaskName:
+			f.base[1].HintText = q.Help
+		case copier.AnswerDescription:
+			f.base[2].HintText = q.Help
+			if q.HasLiteralDefault() && strings.TrimSpace(f.description.Text) == "" {
+				f.description.SetText(q.Default)
+			}
+		}
+		if !slices.Contains(questionsHandledByForm, q.Name) {
+			f.fields = append(f.fields, newAnswerField(q))
+		}
+	}
+	f.form.Items = f.formItems()
+	f.form.Refresh()
+	f.ready = true
+	f.save.Enable()
+}
+
+// createTask checks the form and renders the source into the project's tasks.
+func (g *gui) createTask(p *workspace.Project, f *taskForm) {
+	if !f.ready {
+		return
+	}
+	f.problem.Hide()
+	fail := func(msg string) {
+		f.problem.SetText(msg)
+		f.problem.Show()
+	}
+	id := strings.TrimSpace(f.id.Text)
+	name := strings.TrimSpace(f.name.Text)
+	description := strings.TrimSpace(f.description.Text)
+	switch {
+	case !task.ValidID(id):
+		fail("Use a valid task ID: letters, digits, \".\", \"_\" and \"-\", starting with a letter or digit.")
+		return
+	case name == "":
+		fail("Enter a task name.")
+		return
+	case description == "":
+		fail("Enter a description.")
+		return
+	}
+	if _, err := os.Lstat(p.Project.TaskDir(id)); err == nil {
+		fail(fmt.Sprintf("Task %q already exists.", id))
+		return
+	} else if !errors.Is(err, os.ErrNotExist) {
+		fail(fmt.Sprintf("Cannot use task directory: %v", err))
+		return
+	}
+	var selected config.TemplateSource
+	for _, candidate := range g.ws.Config.Sources {
+		if candidate.Name == f.source.Selected {
+			selected = candidate
+			break
+		}
+	}
+	if selected.URL == "" {
+		fail("Choose a task source.")
+		return
+	}
+	answers := map[string]string{
+		copier.AnswerProject:     p.Name(),
+		copier.AnswerTaskID:      id,
+		copier.AnswerTaskName:    name,
+		copier.AnswerDescription: description,
+	}
+	for _, a := range f.fields {
+		if value, ok := a.value(); ok {
+			answers[a.q.Name] = value
+		}
+	}
+	// Copier task sources create their own <task_id>/ directory. Render into
+	// the tasks parent, otherwise the task is nested one level too deep.
+	if err := g.copier.Copy(context.Background(), selected.URL, p.Project.TasksDir(), answers); err != nil {
+		fail(err.Error())
+		return
+	}
+	if _, err := task.Load(p.Project, id); err != nil {
+		fail(fmt.Sprintf("The generated task does not load: %v", err))
+		return
+	}
+	f.dialog.Hide()
+	g.selected = ""
+	g.doReload()
+	g.tree.Select("t:" + p.Name() + "/" + id)
 }
 
 func taskDisplayName(id string) string {

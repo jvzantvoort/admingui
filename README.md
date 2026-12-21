@@ -119,9 +119,9 @@ sources:
     url: gh:jvzantvoort/admingui-task-bash
 ```
 
-Install Copier into `~/.cache/admingui/venv/bin/copier`. The GUI passes the standardized
-answers `project_name`, `task_id`, `task_name`, `task_description`, `default_command`,
-and `default_target` to every source.
+Install Copier into `~/.cache/admingui/venv/bin/copier`. **Projects > Add task…** always
+asks for `task_id`, `task_name` and `task_description`, fills in `project_name`, and asks
+the other questions of the source's `copier.yml`.
 
 `make install` also installs the schemas, the helper library, the examples and
 `TASK_CONTRACT.md` under `$PREFIX/share/admingui/`.

@@ -46,8 +46,8 @@ progress through **stages**, the files they produce, and their history.
        url: gh:jvzantvoort/admingui-task-bash
    ```
 
-   The form supplies standardized answers to the source and creates the task in the
-   project's `tasks/` directory. You can also create a task in a terminal:
+   The form asks for the task ID, name and description plus the source's own
+   questions, and creates the task in the project's `tasks/` directory. You can also create a task in a terminal:
 
    ```
    admingui init-task myproject my-task
