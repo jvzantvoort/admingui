@@ -53,7 +53,15 @@ func TestMain(m *testing.M) {
 	}
 	aglogPath = filepath.Join(dir, "aglog")
 	// With -race, the race runtime sleeps a second at exit by default; aglog runs often.
-	script := "#!/bin/sh\nGORACE=\"${GORACE:+$GORACE }atexit_sleep_ms=0\" " + aglogEnv + "=1 exec '" + os.Args[0] + "' \"$@\"\n"
+	// With -cover, a test binary warns on exit when GOCOVERDIR is not set: give it a
+	// throwaway directory (internal/aglog has its own tests).
+	cover := filepath.Join(dir, "cover")
+	if err := os.Mkdir(cover, 0o755); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	script := "#!/bin/sh\nGORACE=\"${GORACE:+$GORACE }atexit_sleep_ms=0\" GOCOVERDIR=\"${GOCOVERDIR:-" + cover + "}\" " +
+		aglogEnv + "=1 exec '" + os.Args[0] + "' \"$@\"\n"
 	if err := os.WriteFile(aglogPath, []byte(script), 0o755); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
