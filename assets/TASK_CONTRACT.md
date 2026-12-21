@@ -64,6 +64,7 @@ service manager: `systemd-run --user --unit=my-service …`.
 | `ADMINGUI_STATUS_FILE` | where to write the status (§6) |
 | `ADMINGUI_ARTIFACT_DIR` | where to put files for the user (§7) |
 | `ADMINGUI_LIB` | the helper library for this admingui version (§8) |
+| `ADMINGUI_AGLOG` | the `aglog` command (§8); empty if admingui did not find it |
 | `ADMINGUI_STAGES` | the stage IDs declared in task.yaml, space-separated |
 | `TRACEPARENT` | W3C trace context; the trace ID is the run's UUID |
 | `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | `<project>/<task>`, and the project, task and run ID |
@@ -161,7 +162,34 @@ listed in the run's Artifacts tab and can be opened from there. The directory is
 after the run if it is still empty. admingui never deletes artifacts; `admingui prune`
 removes only old run directories.
 
-## 8. The helper library
+## 8. aglog and the helper library
+
+`aglog` writes log records and updates the status, so a task in any language can do
+both without writing JSON. It is installed next to `admingui`; a run gets its path as
+`$ADMINGUI_AGLOG`.
+
+```
+aglog trace|debug|info|warn|error|fatal [--stage ID] [--] MESSAGE [KEY=VALUE]...
+aglog stage start [--] ID [NAME]
+aglog stage end [--] ID [SUCCESS|FAILED|SKIPPED] [MESSAGE]
+aglog stage skip [--] ID [MESSAGE]
+aglog stage message [--] ID MESSAGE
+aglog stage progress [--] ID 0.4|40%
+aglog stage current          # prints the stage log records are tagged with
+aglog message [--] MESSAGE
+aglog progress [--] 0.4|40%
+```
+
+`status.json` is its only state: each status command locks the run directory, reads
+the file, changes it and writes it back atomically. Commands from subshells,
+background jobs and child processes therefore all add to the same status, and fields
+`aglog` does not know are kept. When the file does not exist yet, it starts with the
+declared stages (`$ADMINGUI_STAGES`) as PENDING. Log records are tagged with the stage
+started last that is still RUNNING, unless `--stage` says otherwise. Values that look
+like numbers or true/false are typed. Put `--` before an operand that starts with `-`.
+Exit status: 0, 1 when a file cannot be read or written, 2 for a bad command line.
+
+The bash helper library wraps `aglog` in functions:
 
 ```bash
 set -euo pipefail
@@ -179,13 +207,15 @@ set -euo pipefail
 | `run_stage ID NAME COMMAND [ARG]...` | runs a command as a stage; returns its status |
 | `die MESSAGE [STATUS]` | log_fatal, fail the current stage, exit (default 1) |
 
-The library keeps the status in shell variables and rewrites `status.json` on every
-change. Calls in a subshell, such as `( … )` or one side of a pipeline, do not change the
-parent shell's status. The library is safe under `set -euo pipefail`, but as with any
-command run in an `if`, `set -e` does not apply inside a function run by `run_stage`.
+Each call runs `aglog`, so calls in a subshell, such as `( … )` or one side of a
+pipeline, change the status like any other. The library is safe under
+`set -euo pipefail`, also in a TERM trap, but as with any command run in an `if`,
+`set -e` does not apply inside a function run by `run_stage`.
 
-Outside admingui, log lines go to stderr and the status functions do nothing. To try a
-script by hand:
+Outside admingui (no `$ADMINGUI_LOG_FILE`), log lines go to stderr and the status
+functions do nothing; there is no stage to tag lines with. The library finds `aglog` on
+`PATH` when `$ADMINGUI_AGLOG` is not set; without it, log lines go to stderr with a
+warning. To try a script by hand:
 
 ```bash
 admingui lib > /tmp/admingui.sh

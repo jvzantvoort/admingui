@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jvzantvoort/admingui/assets"
+	"github.com/jvzantvoort/admingui/internal/aglog"
 	"github.com/jvzantvoort/admingui/internal/runlog"
 	"github.com/jvzantvoort/admingui/internal/runner"
 	"github.com/jvzantvoort/admingui/internal/status"
@@ -20,10 +21,19 @@ import (
 	"github.com/jvzantvoort/admingui/internal/xdg"
 )
 
-const superviseEnv = "ADMINGUI_TEST_SUPERVISE"
+const (
+	superviseEnv = "ADMINGUI_TEST_SUPERVISE"
+	aglogEnv     = "ADMINGUI_TEST_AGLOG"
+)
 
-// TestMain lets the test binary act as the run supervisor.
+// aglogPath runs this test binary as aglog: tasks get it as $ADMINGUI_AGLOG.
+var aglogPath string
+
+// TestMain lets the test binary act as the run supervisor and as aglog.
 func TestMain(m *testing.M) {
+	if os.Getenv(aglogEnv) == "1" {
+		os.Exit(aglog.Main(os.Args[1:], aglog.EnvFromOS()))
+	}
 	if os.Getenv(superviseEnv) == "1" {
 		for i, a := range os.Args {
 			if a == "--run-dir" && i+1 < len(os.Args) {
@@ -36,7 +46,29 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(2)
 	}
-	os.Exit(m.Run())
+	dir, err := os.MkdirTemp("", "aglog-test-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	aglogPath = filepath.Join(dir, "aglog")
+	// With -race, the race runtime sleeps a second at exit by default; aglog runs often.
+	// With -cover, a test binary warns on exit when GOCOVERDIR is not set: give it a
+	// throwaway directory (internal/aglog has its own tests).
+	cover := filepath.Join(dir, "cover")
+	if err := os.Mkdir(cover, 0o755); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	script := "#!/bin/sh\nGORACE=\"${GORACE:+$GORACE }atexit_sleep_ms=0\" GOCOVERDIR=\"${GOCOVERDIR:-" + cover + "}\" " +
+		aglogEnv + "=1 exec '" + os.Args[0] + "' \"$@\"\n"
+	if err := os.WriteFile(aglogPath, []byte(script), 0o755); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 type exampleEnv struct {
@@ -81,7 +113,7 @@ func newExample(t *testing.T) *exampleEnv {
 	}
 	env := append(os.Environ(), superviseEnv+"=1")
 	return &exampleEnv{t: t, proj: p, starter: &runner.Starter{
-		Supervisor: []string{os.Args[0], "supervise"}, Environ: env, Grace: 2 * time.Second}}
+		Supervisor: []string{os.Args[0], "supervise"}, Environ: env, Grace: 2 * time.Second, Aglog: aglogPath}}
 }
 
 func (e *exampleEnv) start(id string, params map[string]string) (*task.Task, *runner.Run) {
@@ -230,7 +262,8 @@ func TestExampleCountdown(t *testing.T) {
 		t.Errorf("cancel: %s after %v", m.State, time.Since(stopped))
 	}
 	if got := stages(t, tk, r.Dir); got != "count=FAILED" {
-		t.Errorf("stages: %s", got)
+		b, _ := os.ReadFile(filepath.Join(r.Dir, runner.StatusFile))
+		t.Errorf("stages: %s\n%s\n%s", got, b, logText(t, r))
 	}
 	if !strings.Contains(logText(t, r), "Stopped with") {
 		t.Error("the TERM trap did not log")

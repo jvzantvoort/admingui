@@ -27,14 +27,17 @@ BUILD_DEPS := gcc libX11-devel libXcursor-devel libXrandr-devel libXinerama-deve
               libXi-devel libXxf86vm-devel mesa-libGL-devel wayland-devel libxkbcommon-devel
 
 .DEFAULT_GOAL := build
-.PHONY: help build build-wayland run test test-race cover lint lint-full vuln tidy-check ci fmt vet \
+.PHONY: help build build-aglog build-wayland run test test-race cover lint lint-full vuln tidy-check ci fmt vet \
         install uninstall dist rpm clean deps-check
 
 help: ## Show this help
 	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-build: ## Build for X11 (also runs on Wayland through XWayland)
+build: build-aglog ## Build for X11 (also runs on Wayland through XWayland), and aglog
 	$(GO) build -trimpath -ldflags '$(LDFLAGS)' -o $(BUILDDIR)/$(BINARY) $(PKG)
+
+build-aglog: ## Build aglog, the logging and status command for tasks (no cgo)
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o $(BUILDDIR)/aglog ./cmd/aglog
 
 build-wayland: ## Build a native Wayland binary
 	$(GO) build -trimpath -tags wayland -ldflags '$(LDFLAGS)' -o $(BUILDDIR)/$(BINARY)-wayland $(PKG)
@@ -73,8 +76,9 @@ tidy-check: ## Check that go.mod and go.sum are tidy
 
 ci: tidy-check lint lint-full test-race vuln ## Run the checks CI runs
 
-install: build ## Install binary, task author files and desktop file under PREFIX (default ~/.local)
+install: build ## Install the binaries, task author files and desktop file under PREFIX (default ~/.local)
 	install -Dm755 $(BUILDDIR)/$(BINARY) $(DESTDIR)$(PREFIX)/bin/$(BINARY)
+	install -Dm755 $(BUILDDIR)/aglog $(DESTDIR)$(PREFIX)/bin/aglog
 	install -d $(DESTDIR)$(PREFIX)/share/admingui/schemas $(DESTDIR)$(PREFIX)/share/admingui/lib
 	install -m644 assets/schemas/*.schema.json $(DESTDIR)$(PREFIX)/share/admingui/schemas/
 	install -m644 assets/lib/admingui.sh $(DESTDIR)$(PREFIX)/share/admingui/lib/
@@ -83,7 +87,7 @@ install: build ## Install binary, task author files and desktop file under PREFI
 	install -Dm644 packaging/admingui.desktop $(DESTDIR)$(PREFIX)/share/applications/admingui.desktop
 
 uninstall: ## Remove what `make install` installed
-	rm -f  $(DESTDIR)$(PREFIX)/bin/$(BINARY) $(DESTDIR)$(PREFIX)/share/applications/admingui.desktop
+	rm -f  $(DESTDIR)$(PREFIX)/bin/$(BINARY) $(DESTDIR)$(PREFIX)/bin/aglog $(DESTDIR)$(PREFIX)/share/applications/admingui.desktop
 	rm -rf $(DESTDIR)$(PREFIX)/share/admingui
 
 dist: build build-wayland ## Create a tarball (both builds, under usr/local) in build/

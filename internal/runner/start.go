@@ -32,6 +32,29 @@ type Starter struct {
 	Secrets secrets.Store
 	// Now returns the current time. Default: time.Now.
 	Now func() time.Time
+	// Aglog is the aglog executable tasks get as $ADMINGUI_AGLOG. Default: FindAglog().
+	Aglog string
+}
+
+// FindAglog finds the aglog command: next to this executable (where make install
+// and the packages put it), else on PATH. It returns "" when there is none; the
+// helper library then logs to stderr and keeps no status.
+func FindAglog() string {
+	if exe, err := os.Executable(); err == nil {
+		if real, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = real
+		}
+		p := filepath.Join(filepath.Dir(exe), "aglog")
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
+			return p
+		}
+	}
+	if p, err := exec.LookPath("aglog"); err == nil {
+		if abs, err := filepath.Abs(p); err == nil {
+			return abs
+		}
+	}
+	return ""
 }
 
 // Request asks for one run.
@@ -143,7 +166,11 @@ func (s *Starter) Start(req Request) (*Run, error) {
 	if base == nil {
 		base = os.Environ()
 	}
-	env, err := runEnv{run: id, dir: run.Dir, artDir: artDir, proj: req.Project, task: req.Task, params: values, secrets: s.Secrets}.environ(base)
+	aglog := s.Aglog
+	if aglog == "" {
+		aglog = FindAglog()
+	}
+	env, err := runEnv{run: id, dir: run.Dir, artDir: artDir, proj: req.Project, task: req.Task, params: values, secrets: s.Secrets, aglog: aglog}.environ(base)
 	if err != nil {
 		meta.State = StateFailed
 		meta.Error = "preparing the task environment: " + err.Error()

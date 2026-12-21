@@ -4,14 +4,12 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
-	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jvzantvoort/admingui/assets"
 	"github.com/jvzantvoort/admingui/internal/runlog"
@@ -34,7 +32,7 @@ func runLib(t *testing.T, script string, files bool, env ...string) libRun {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("/bin/bash", "-c", "set -euo pipefail\n. \"$ADMINGUI_LIB\"\n"+script)
-	cmd.Env = append([]string{"PATH=/usr/bin:/bin", "ADMINGUI_LIB=" + lib, "LC_ALL=C.UTF-8"}, env...)
+	cmd.Env = append([]string{"PATH=/usr/bin:/bin", "ADMINGUI_LIB=" + lib, "ADMINGUI_AGLOG=" + aglogPath, "LC_ALL=C.UTF-8"}, env...)
 	if files {
 		cmd.Env = append(cmd.Env, "ADMINGUI_LOG_FILE="+dir+"/logging.jsonl", "ADMINGUI_STATUS_FILE="+dir+"/status.json")
 	}
@@ -226,7 +224,8 @@ func TestLibErrors(t *testing.T) {
 	}
 }
 
-// Outside admingui: readable lines on stderr, no files, status calls do nothing.
+// Outside admingui: readable lines on stderr, no files, status calls do nothing. With no
+// status.json there is no stage to tag lines with.
 func TestLibStandalone(t *testing.T) {
 	r := runLib(t, `
 stage_start s; log_info "hello" k=v; stage_end s; set_progress 50%; set_message x
@@ -235,7 +234,7 @@ echo done`, false)
 	if r.code != 0 || r.stdout != "done\n" {
 		t.Fatalf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 	}
-	if !strings.Contains(r.stderr, "INFO  [s] hello k=v") {
+	if !strings.Contains(r.stderr, "INFO  hello k=v") {
 		t.Errorf("stderr = %q", r.stderr)
 	}
 	entries, _ := os.ReadDir(r.dir)
@@ -244,57 +243,70 @@ echo done`, false)
 	}
 }
 
-// Sourcing twice is harmless, and EPOCHREALTIME with a decimal comma still gives a
-// valid time.
-func TestLibSourceTwiceAndLocale(t *testing.T) {
-	for _, loc := range []string{"de_DE.UTF-8", "nl_NL.UTF-8"} {
-		r := runLib(t, `stage_start a; . "$ADMINGUI_LIB"; log_info "still in a"`, true, "LC_ALL="+loc)
-		if r.code != 0 {
-			t.Fatalf("%s: exit %d: %s", loc, r.code, r.stderr)
-		}
-		recs := r.records(t)
-		if len(recs) != 1 || recs[0].Stage != "a" || recs[0].TimeObserved || time.Since(recs[0].Time) > time.Minute {
-			t.Errorf("%s: %+v", loc, recs)
-		}
+// Sourcing twice is harmless.
+func TestLibSourceTwice(t *testing.T) {
+	r := runLib(t, `stage_start a; . "$ADMINGUI_LIB"; log_info "still in a"`, true)
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	recs := r.records(t)
+	if len(recs) != 1 || recs[0].Stage != "a" || recs[0].TimeObserved || time.Since(recs[0].Time) > time.Minute {
+		t.Errorf("%+v", recs)
 	}
 }
 
-// The JSON escaping round-trips any string bash can hold.
-func TestLibJSONRoundTrip(t *testing.T) {
-	rng := rand.New(rand.NewPCG(1, 2))
-	pool := []rune("aZ09 \"\\/'`$!{}[]\n\r\t\x01\x02\x1b\x1f\x7fé✓🚀\u2028\u00a0")
-	var inputs []string
-	for range 300 {
-		var b strings.Builder
-		for range rng.IntN(40) {
-			b.WriteRune(pool[rng.IntN(len(pool))])
-		}
-		inputs = append(inputs, b.String())
+// The status lives in status.json, so subshells, pipelines and background jobs change
+// it too, and log records in them are tagged with the stage.
+func TestLibSubshells(t *testing.T) {
+	r := runLib(t, `
+( stage_start sub "In a subshell" )
+log_info "tagged from the parent"
+echo x | { read -r _; stage_progress sub 50%; }
+stage_end sub & wait $!
+log_info "after"
+`, true, "ADMINGUI_STAGES=sub")
+	if r.code != 0 || r.stderr != "" {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
-	dir := t.TempDir()
-	lib := filepath.Join(dir, "admingui.sh")
-	if err := os.WriteFile(lib, assets.Lib(), 0o644); err != nil {
-		t.Fatal(err)
+	st := r.status(t)
+	if len(st.Stages) != 1 || st.Stages[0].State != "SUCCESS" || st.Stages[0].Name != "In a subshell" {
+		t.Errorf("stages = %+v", st.Stages)
 	}
-	cmd := exec.Command("/bin/bash", "-c", `. "$1"; shift; for s; do __ag_json "$s"; printf '%s\n' "$__ag_j"; done`, "x", lib)
-	cmd.Args = append(cmd.Args, inputs...)
-	cmd.Env = []string{"LC_ALL=C.UTF-8"}
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatal(err)
+	recs := r.records(t)
+	if len(recs) != 2 || recs[0].Stage != "sub" || recs[1].Stage != "" {
+		t.Errorf("records = %+v", recs)
 	}
-	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
-	if len(lines) != len(inputs) {
-		t.Fatalf("%d lines for %d inputs", len(lines), len(inputs))
+}
+
+// In a TERM trap that runs after a child died of SIGTERM ($? is 143), the functions
+// return their own status, so the trap runs to its end under set -e.
+func TestLibInTermTrap(t *testing.T) {
+	r := runLib(t, `
+trap 'log_warn "Stopping"; stage_end s FAILED stopped; echo trap done; exit 143' TERM
+stage_start s
+bash -c 'kill -TERM $PPID; kill -TERM $$' || true
+echo not reached
+`, true)
+	if r.code != 143 || r.stdout != "trap done\n" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 	}
-	for i, line := range lines {
-		var got string
-		if err := json.Unmarshal([]byte(line), &got); err != nil || got != inputs[i] {
-			t.Errorf("%q: got %q (%v) from %s", inputs[i], got, err, line)
-		}
-		if !utf8.ValidString(line) {
-			t.Errorf("invalid UTF-8: %q", line)
-		}
+	if st := r.status(t); len(st.Stages) != 1 || st.Stages[0].State != "FAILED" || st.Stages[0].Message != "stopped" {
+		t.Errorf("stages = %+v", st.Stages)
+	}
+}
+
+// Without aglog, log lines still reach stderr (the run's console output), with one
+// warning, and the status functions do nothing.
+func TestLibWithoutAglog(t *testing.T) {
+	r := runLib(t, `stage_start s; log_info "hello" k=v; set_progress 50%; run_stage t T true; echo done`, true, "ADMINGUI_AGLOG=")
+	if r.code != 0 || r.stdout != "done\n" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
+	}
+	if !strings.Contains(r.stderr, "aglog not found") || !strings.Contains(r.stderr, "INFO  hello k=v") {
+		t.Errorf("stderr = %q", r.stderr)
+	}
+	if entries, _ := os.ReadDir(r.dir); len(entries) != 1 {
+		t.Errorf("files written: %v", entries)
 	}
 }
 

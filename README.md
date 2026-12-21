@@ -111,6 +111,10 @@ admingui schema [name]                 # JSON Schemas for every file format
 admingui validate <project> [task]     # check a project or task
 ```
 
+`aglog`, installed next to `admingui`, writes a task's log records and status from any
+language (tasks get its path as `$ADMINGUI_AGLOG`); the bash helper library is built on
+it. Run `aglog help` for its commands.
+
 The GUI task creator uses Copier sources from `~/.config/admingui/config.yaml`:
 
 ```yaml
@@ -123,5 +127,5 @@ Install Copier into `~/.cache/admingui/venv/bin/copier`. **Projects > Add taskâ€
 asks for `task_id`, `task_name` and `task_description`, fills in `project_name`, and asks
 the other questions of the source's `copier.yml`.
 
-`make install` also installs the schemas, the helper library, the examples and
-`TASK_CONTRACT.md` under `$PREFIX/share/admingui/`.
+`make install` installs `aglog` next to `admingui`, and the schemas, the helper library,
+the examples and `TASK_CONTRACT.md` under `$PREFIX/share/admingui/`.
