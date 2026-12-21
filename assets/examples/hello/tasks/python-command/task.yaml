@@ -1,8 +1,8 @@
 name: Run a command (Python)
 description: >-
   Runs a command and logs each line it prints through Python's logging module (stdout
-  as INFO, stderr as WARN), and keeps the output as an artifact. Shows the
-  admingui_logging module, which any Python task can copy.
+  as INFO, stderr as WARN), and keeps the output as an artifact. Shows the admingui
+  package from python-admingui, which any Python task can install or copy.
 command: exec python3 run.py
 env:
   - PYTHONDONTWRITEBYTECODE=1 # no __pycache__ in the task directory

@@ -22,13 +22,17 @@ GOLANGCI_LINT_VERSION := v2.12.2
 GOVULNCHECK_VERSION   := v1.1.4
 NFPM_VERSION          := v2.49.2
 
+# The python-admingui release bundled with the Python example task.
+PYTHON_ADMINGUI_VERSION := v0.1.0
+PYTHON_ADMINGUI_DIR     := assets/examples/hello/tasks/python-command/admingui
+
 # RPM packages needed to build Fyne (cgo, GLFW) on RHEL/Fedora.
 BUILD_DEPS := gcc libX11-devel libXcursor-devel libXrandr-devel libXinerama-devel \
               libXi-devel libXxf86vm-devel mesa-libGL-devel wayland-devel libxkbcommon-devel
 
 .DEFAULT_GOAL := build
 .PHONY: help build build-aglog build-wayland run test test-race cover lint lint-full vuln tidy-check ci fmt vet \
-        install uninstall dist rpm clean deps-check
+        install uninstall dist rpm clean deps-check python-admingui
 
 help: ## Show this help
 	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -75,6 +79,14 @@ tidy-check: ## Check that go.mod and go.sum are tidy
 	$(GO) mod tidy -diff
 
 ci: tidy-check lint lint-full test-race vuln ## Run the checks CI runs
+
+python-admingui: ## Refresh the Python example's copy of python-admingui (PYTHON_ADMINGUI_VERSION)
+	rm -rf $(BUILDDIR)/python-admingui
+	git -c advice.detachedHead=false clone -q --depth 1 --branch $(PYTHON_ADMINGUI_VERSION) \
+	  https://github.com/jvzantvoort/python-admingui.git $(BUILDDIR)/python-admingui
+	rm -rf $(PYTHON_ADMINGUI_DIR)
+	cp -r $(BUILDDIR)/python-admingui/src/admingui $(PYTHON_ADMINGUI_DIR)
+	rm -rf $(BUILDDIR)/python-admingui
 
 install: build ## Install the binaries, task author files and desktop file under PREFIX (default ~/.local)
 	install -Dm755 $(BUILDDIR)/$(BINARY) $(DESTDIR)$(PREFIX)/bin/$(BINARY)

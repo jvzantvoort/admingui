@@ -224,12 +224,15 @@ ADMINGUI_LIB=/tmp/admingui.sh ADMINGUI_ARTIFACT_DIR=/tmp WHO=me ./run.sh
 
 ### Python
 
-The example task `hello/python-command` (`admingui init-example`) includes
-`admingui_logging.py`, a module for Python tasks that uses only the standard library.
-Copy it next to your script:
+Python tasks can use the `admingui` package from
+[python-admingui](https://github.com/jvzantvoort/python-admingui) (standard library
+only). Install it with
+`pip install git+https://github.com/jvzantvoort/python-admingui@v0.1.0`, or copy its
+`admingui/` folder next to your script, as the example task `hello/python-command`
+(`admingui init-example`) does:
 
 ```python
-import admingui_logging as ag
+import admingui as ag
 
 log = ag.setup()                       # all logging goes to $ADMINGUI_LOG_FILE
 with ag.stage("fetch", "Fetch data"):  # FAILED if the block raises
@@ -238,7 +241,8 @@ with ag.stage("fetch", "Fetch data"):  # FAILED if the block raises
 ```
 
 It has the same functions as the bash library, `ag.Stopped` for Stop, and logs uncaught
-exceptions with their stack trace.
+exceptions with their stack trace. It updates the status file under the same lock as
+aglog, so a Python task and the shell scripts it runs can both change stages.
 
 ## 9. Files for editors
 
