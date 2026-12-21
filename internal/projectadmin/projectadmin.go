@@ -31,7 +31,9 @@ description: Monthly billing jobs
 artifacts: ~/Reports/billing      # where runs put files (PROJ_ARTIFACT_DIR)
 cache: /var/tmp/admingui/billing  # where run logs are kept (PROJ_CACHE_DIR)
 env:                              # variables for every task of the project
-  - REGION=eu-west-1`
+  - REGION=eu-west-1
+secrets:                           # keyring entries exposed to every task
+  - API_TOKEN                       # or ENV_NAME=keyring-key`
 
 // Spec is what the user can set for a project. Paths are kept as written (with ~ or
 // $VAR); empty fields are left out of the files.
@@ -43,6 +45,7 @@ type Spec struct {
 	Artifacts       string   // settings.cfg artifacts (PROJ_ARTIFACT_DIR)
 	Cache           string   // settings.cfg cache (PROJ_CACHE_DIR)
 	Env             []string // settings.cfg env: NAME=value
+	Secrets         []string // settings.cfg secrets: NAME or NAME=keyring-key
 }
 
 // FieldError is a problem with one field of a Spec.
@@ -95,6 +98,12 @@ func (a *Admin) Check(s Spec, isNew bool, existing func(string) bool) error {
 			return &FieldError{"Env", fmt.Sprintf("Variable %d: want NAME=value, got %q.", i+1, line)}
 		}
 	}
+	for i, line := range s.Secrets {
+		name, key, found := strings.Cut(line, "=")
+		if !bashenv.IsName(name) || (found && key == "") {
+			return &FieldError{"Secrets", fmt.Sprintf("Secret %d: want NAME or NAME=KEY, got %q.", i+1, line)}
+		}
+	}
 	return nil
 }
 
@@ -144,6 +153,11 @@ func (a *Admin) Read(ref config.ProjectRef) (Spec, error) {
 	if n := yamledit.Get(m, "env"); n != nil && n.Kind == yaml.SequenceNode {
 		for _, item := range n.Content {
 			s.Env = append(s.Env, item.Value)
+		}
+	}
+	if n := yamledit.Get(m, "secrets"); n != nil && n.Kind == yaml.SequenceNode {
+		for _, item := range n.Content {
+			s.Secrets = append(s.Secrets, item.Value)
 		}
 	}
 	s.EnvironmentFile, err = config.RegisteredEnvironmentFile(a.Dirs, ref.Name)
@@ -234,6 +248,11 @@ func setSettings(m *yaml.Node, s Spec) {
 		yamledit.Delete(m, "env")
 	} else {
 		yamledit.Set(m, "env", yamledit.Strings(s.Env))
+	}
+	if len(s.Secrets) == 0 {
+		yamledit.Delete(m, "secrets")
+	} else {
+		yamledit.Set(m, "secrets", yamledit.Strings(s.Secrets))
 	}
 }
 

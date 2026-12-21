@@ -3,13 +3,29 @@
 A task is a folder `PROJDIR/tasks/<task>/` with a `task.yaml`. The folder name is the
 task's ID: letters, digits, `.`, `_` and `-`. IDs are case-sensitive.
 
-Create one from the template with:
+Create one from a configured Copier source with **Projects > Add task…**. The same
+operation is available from the command line:
 
 ```
 admingui init-task <project> <task>
 ```
 
-Then edit `task.yaml` (and `run.sh`) and choose **Projects > Reload**.
+Task sources are configured in `~/.config/admingui/config.yaml`:
+
+```yaml
+sources:
+  - name: bash
+    url: gh:jvzantvoort/admingui-task-bash
+  - name: python
+    url: gh:jvzantvoort/admingui-task-python
+```
+
+The form always asks for the task ID, name and description (`task_id`, `task_name`,
+`task_description`) and fills in `project_name`. Below them are the other questions of
+the source's `copier.yml`, with their help and defaults; leave a field with a computed
+default empty to let the template fill it in. Copier is
+run from `~/.cache/admingui/venv/bin/copier`; install it there before adding a task.
+Then edit `task.yaml` (and `run.sh` or `run.py`) as needed.
 
 ## task.yaml
 

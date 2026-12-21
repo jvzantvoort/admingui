@@ -21,6 +21,7 @@ import (
 	"github.com/jvzantvoort/admingui/internal/project"
 	"github.com/jvzantvoort/admingui/internal/runlog"
 	"github.com/jvzantvoort/admingui/internal/runner"
+	"github.com/jvzantvoort/admingui/internal/secrets"
 	"github.com/jvzantvoort/admingui/internal/status"
 	"github.com/jvzantvoort/admingui/internal/store"
 	"github.com/jvzantvoort/admingui/internal/task"
@@ -388,7 +389,7 @@ func runCmd(args []string) error {
 		return err
 	}
 	defer db.Close()
-	r, err := (&runner.Starter{}).Start(runner.Request{Project: p, Task: t, Params: values})
+	r, err := (&runner.Starter{Secrets: secrets.New()}).Start(runner.Request{Project: p, Task: t, Params: values})
 	if err != nil {
 		return err
 	}

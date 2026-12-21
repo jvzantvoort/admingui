@@ -35,6 +35,11 @@ const (
 	VarCacheDir    = "PROJ_CACHE_DIR"
 )
 
+// SecretVar maps an environment variable to a keyring key.
+type SecretVar struct {
+	Name, Key string
+}
+
 // DirVars lists the directory variables in a fixed order.
 var DirVars = []string{VarProjDir, VarArtifactDir, VarCacheDir}
 
@@ -57,6 +62,8 @@ type Project struct {
 
 	// Env holds the env entries of settings.cfg, in file order. Values are literal.
 	Env []EnvVar
+	// Secrets names keyring entries that are exposed to every task.
+	Secrets []SecretVar
 	// Warnings are problems that do not stop the project from working.
 	Warnings []string
 }
@@ -172,7 +179,7 @@ func Load(ref config.ProjectRef, dirs xdg.Dirs, environ map[string]string) (*Pro
 	return p, nil
 }
 
-var knownSettings = []string{"display_name", "description", "artifacts", "cache", "env"}
+var knownSettings = []string{"display_name", "description", "artifacts", "cache", "env", "secrets"}
 
 // readSettings applies settings.cfg and returns the directory variables it overrode.
 // Paths in it may use ~ and $VAR, expanded against the environment after the
@@ -232,6 +239,23 @@ func (p *Project) readSettings(ref config.ProjectRef, env *bashenv.Result) (over
 				return fail("env[%d]: want NAME=value, got %v", i, item)
 			}
 			p.Env = append(p.Env, EnvVar{Name: name, Value: value})
+		}
+	}
+	if v.IsSet("secrets") {
+		list, ok := v.Get("secrets").([]any)
+		if !ok {
+			return fail("secrets must be a list of NAME or NAME=KEY strings")
+		}
+		for i, item := range list {
+			s, ok := item.(string)
+			name, key, found := strings.Cut(s, "=")
+			if !ok || !bashenv.IsName(name) || (found && key == "") {
+				return fail("secrets[%d]: want NAME or NAME=KEY, got %v", i, item)
+			}
+			if !found {
+				key = name
+			}
+			p.Secrets = append(p.Secrets, SecretVar{Name: name, Key: key})
 		}
 	}
 	return overridden, nil

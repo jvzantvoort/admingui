@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -137,6 +138,9 @@ env:
   - MixedCase=keeps case
   - URL=https://x.example/?a=b
   - LITERAL=$HOME
+secrets:
+  - API_TOKEN
+  - DB_PASSWORD=db-password
 `)
 	p := mustLoad(t, f.ref(env), f)
 	h := f.dirs.Home
@@ -152,6 +156,9 @@ env:
 		if p.Env[i] != want[i] {
 			t.Errorf("Env[%d] = %v, want %v", i, p.Env[i], want[i])
 		}
+	}
+	if want := []SecretVar{{"API_TOKEN", "API_TOKEN"}, {"DB_PASSWORD", "db-password"}}; !slices.Equal(p.Secrets, want) {
+		t.Errorf("Secrets = %v, want %v", p.Secrets, want)
 	}
 	if got := p.DirEnv(); got[1] != (EnvVar{VarArtifactDir, "/srv/reports/billing"}) {
 		t.Errorf("DirEnv = %v", got)

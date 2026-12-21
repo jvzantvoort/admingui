@@ -11,7 +11,8 @@ import (
 
 const globalConfigHeader = `admingui configuration (docs/DESIGN.md section 4.1). Projects in
 ~/.config/admingui/<name>/ are found without being listed here; list a project to give
-it an environment file, or a settings file in another place.`
+it an environment file, or a settings file in another place. Task template sources are
+used by Projects > Add task… and are rendered with ~/.cache/admingui/venv/bin/copier.`
 
 // projectEntry finds a project's entry in config.yaml's projects list.
 func projectEntry(d *yamledit.Doc, name string) (list *yaml.Node, index int) {

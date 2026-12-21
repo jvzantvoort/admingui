@@ -23,8 +23,8 @@ silent or ambiguous are marked **Decision** and can be revisited.
 - Remote execution, scheduling/cron, multi-user operation.
 - A full OTLP pipeline (no exporters/collectors). We borrow OTLP's *data model*, not its
   transport.
-- Built-in secret management. Credentials come from the bash environment file, which is
-  sourced at execution (§4.2, §7.2). The parameter layer leaves room for more (§6).
+- Remote secret stores. Project secrets are stored in the desktop keyring and injected
+  only into task processes (§4.3, §7.2).
 
 ---
 
@@ -99,11 +99,28 @@ projects:
   - name: billing
     environment_file: ~/work/billing/admingui.env   # may be empty
     configuration_file: ""                          # empty => default location
+sources:
+  - name: bash
+    url: gh:jvzantvoort/admingui-task-bash
+  - name: python
+    url: gh:jvzantvoort/admingui-task-python
 ui:
   theme: system          # system | light | dark
   log_max_lines: 50000   # viewer ring buffer
   history_keep: 200      # finished runs kept per task (§10)
 ```
+
+The GUI's **Projects > Add task…** action renders one of these Copier sources into the
+selected project's task directory. Every source is asked for `task_id`, `task_name` and
+`task_description` (all three required), and gets `project_name`. The rest of the form
+is built from the source's own `copier.yml` (or `copier.yaml`, with document-level
+`!include`): its questions in order, by type (text, bool, choice, multiselect, secret,
+multiline). A Git source (including Copier's `gh:`/`gl:` shortcuts) is cloned to read it,
+at its latest version tag like Copier; a local directory is read as it is. Jinja is not
+evaluated: a question with a templated default is left to Copier when its field is
+empty, and one with `when: false` is not shown. Copier is executed from
+`$XDG_CACHE_HOME/admingui/venv/bin/copier` (normally `~/.cache/admingui/venv/bin/copier`)
+with prompting disabled.
 
 ### 4.2 Environment file
 
@@ -162,6 +179,24 @@ Only the three `PROJ*` variables are taken from the result. If one of them ends 
 unresolved, the project is shown with a configuration error that names the line, and its
 tasks cannot be started. Other variables may freely be unresolvable; that is expected for
 credentials.
+
+### 4.3 Keyring secrets
+
+Projects may declare secrets without putting their values in `settings.cfg`:
+
+```yaml
+secrets:
+  - API_TOKEN
+  - DB_PASSWORD=production-db-password
+```
+
+The left side is the environment variable exposed to every task. The right side is the
+keyring key and defaults to the environment variable name. Values are stored in GNOME
+Keyring through Secret Service (via `github.com/zalando/go-keyring`) and are read only
+when a task starts. The GUI provides **Projects > Set secret…**, **Delete secret…** and
+**Manage secrets…**, which shows registered names, keyring keys and storage status;
+missing or unreadable keyring entries fail the run before the task starts. Secret values
+are never written to project files or run metadata.
 
 #### Resolution order (later wins)
 
@@ -668,6 +703,8 @@ The binary carries all of it:
   (auto-discovered projects have none);
 - `admingui init-task [--name NAME] <project> <task>` writes `task.yaml` and an
   executable `run.sh` from `assets/templates/task`, then loads the task to check it.
+- The GUI's **Projects > Add task…** renders a configured external Copier source into
+  the project's `tasks/` directory, then loads the generated task to check it.
 
 Neither init command overwrites anything. The examples and the template are tested end
 to end: they are run by the real runner, and their output is checked against the
@@ -685,6 +722,7 @@ cmd/admingui/            main: GUI (default) and subcommands
                          validate | schema | init-task | init-example | lib | contract
 internal/xdg/            XDG path resolution
 internal/config/         global config.yaml + project discovery (Viper); edits entries
+internal/copier/             runs the configured Copier executable and standardized answers
 internal/yamledit/       edit YAML files in place, keeping comments and unknown keys
 internal/projectadmin/   add, change and remove projects (settings.cfg, config.yaml)
 internal/bashenv/        static evaluation of bash environment files (§4.2)
@@ -784,11 +822,12 @@ dependency less. Logs are tailed by byte offset, so each poll reads only new dat
 - The run line has **Show latest run** when an older run is pinned from History.
 - No settings dialog yet: the theme and limits come from `config.yaml`, and the reload
   button re-reads the configuration.
-- **Main menu.** *Projects*: New project (Ctrl+N), Edit project (Ctrl+E), Remove
-  project, Reload (Ctrl+R) and Quit (Ctrl+Q, which asks about active runs like closing
-  the window). *Help*: User guide, Task contract and About. The project page has Edit and
-  Remove buttons too. The shortcuts are added to the window's canvas, because Fyne's
-  Linux menu bar only displays them.
+- **Main menu.** *Projects*: New project (Ctrl+N), Add task, Edit project (Ctrl+E),
+  Remove project, secret management, Reload (Ctrl+R) and Quit (Ctrl+Q, which asks about
+  active runs like closing the window). *Help*: User guide, Task contract and About.
+  Add task renders a configured Copier source into the selected project's `tasks/`
+  directory; the project page has Edit and Remove buttons too. The shortcuts are added
+  to the window's canvas, because Fyne's Linux menu bar only displays them.
 - **Project dialogs** write `settings.cfg` and the project's `config.yaml` entry through
   `projectadmin`, which edits the YAML in place: comments, key order and settings
   admingui does not know are kept. A project that fails to load can still be edited, as

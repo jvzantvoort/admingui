@@ -16,6 +16,7 @@ import (
 
 	"github.com/jvzantvoort/admingui/internal/params"
 	"github.com/jvzantvoort/admingui/internal/project"
+	"github.com/jvzantvoort/admingui/internal/secrets"
 	"github.com/jvzantvoort/admingui/internal/task"
 )
 
@@ -44,6 +45,21 @@ type env struct {
 	proj    *project.Project
 	starter *Starter
 }
+
+type testSecrets map[string]string
+
+func (s testSecrets) Get(_ string, key string) (string, error) { return s[key], nil }
+func (s testSecrets) Set(_ string, key, value string) error    { s[key] = value; return nil }
+func (s testSecrets) Delete(_ string, key string) error        { delete(s, key); return nil }
+func (s testSecrets) List(_ string) ([]string, error) {
+	keys := make([]string, 0, len(s))
+	for key := range s {
+		keys = append(keys, key)
+	}
+	return keys, nil
+}
+
+var _ secrets.Store = testSecrets{}
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
@@ -216,6 +232,7 @@ greet() { echo "hello from the env file"; }
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
+
 	e.proj.EnvironmentFile = envFile
 	e.proj.Env = []project.EnvVar{{Name: "B", Value: "settings"}, {Name: "C", Value: "settings"}, {Name: "D", Value: "settings"}}
 	tk := e.task("env", `
@@ -262,6 +279,17 @@ echo "SVC=$OTEL_SERVICE_NAME"
 	}
 	if strings.Contains(readFile(t, filepath.Join(r.Dir, MetaFile)), "hunter2") {
 		t.Error("the secret was written to run.json")
+	}
+}
+
+func TestProjectSecretsBecomeTaskEnvironment(t *testing.T) {
+	e := newEnv(t)
+	e.starter.Secrets = testSecrets{"api-token": "from-keyring"}
+	e.proj.Secrets = []project.SecretVar{{Name: "API_TOKEN", Key: "api-token"}}
+	r := e.start(e.task("secret", `echo "token=$API_TOKEN"`), nil)
+	checkState(t, e.wait(r), StateSuccess, 0)
+	if got := consoleText(t, r, "stdout"); got != "token=from-keyring" {
+		t.Errorf("stdout = %q", got)
 	}
 }
 

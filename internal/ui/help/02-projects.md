@@ -30,6 +30,16 @@ that fails to load, so you can fix a bad setting from here.
 admingui changes only the settings you edit. Comments and other text you wrote in
 `settings.cfg` and `config.yaml` stay.
 
+### Keyring secrets
+
+Add secret registrations to the project's **Secret registrations** field, one per line.
+The left side becomes the environment variable for every task; use
+`ENV_NAME=keyring-key` when the keyring entry has a different name. Then use
+**Projects > Manage secrets…** to see the environment variable, keyring key, and whether
+the value is stored. Set and remove values through **Set value…** or the corresponding
+menu actions. The table never reveals values. Values are kept in GNOME Keyring and are
+not written to `settings.cfg` or run history.
+
 ## Removing a project
 
 **Projects > Remove project** makes admingui stop showing a project. **It deletes
@@ -53,6 +63,8 @@ artifacts: ~/Reports/billing      # PROJ_ARTIFACT_DIR
 cache: /var/tmp/admingui/billing  # PROJ_CACHE_DIR
 env:                              # extra variables for every task
   - REGION=eu-west-1
+secrets:                          # keyring entries for every task
+  - API_TOKEN
 ```
 
 `env` is a list of `NAME=value` strings, not a map, so that the names keep their case.

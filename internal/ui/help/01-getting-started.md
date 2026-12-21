@@ -37,7 +37,17 @@ progress through **stages**, the files they produce, and their history.
 ## Your own project
 
 1. Choose **Projects > New project** (Ctrl+N), enter a name, and press **Create**.
-2. Create a task for it in a terminal:
+2. Configure a Copier source in `~/.config/admingui/config.yaml`, install Copier at
+   `~/.cache/admingui/venv/bin/copier`, and choose **Projects > Add task…**:
+
+   ```yaml
+   sources:
+     - name: bash
+       url: gh:jvzantvoort/admingui-task-bash
+   ```
+
+   The form asks for the task ID, name and description plus the source's own
+   questions, and creates the task in the project's `tasks/` directory. You can also create a task in a terminal:
 
    ```
    admingui init-task myproject my-task
@@ -55,6 +65,7 @@ bash** and **Writing tasks in Python** show how a task reports its progress.
 | Menu item | Shortcut | |
 |---|---|---|
 | Projects > New project | Ctrl+N | create a project |
+| Projects > Add task | | create a task from a configured Copier source |
 | Projects > Edit project | Ctrl+E | change the selected project |
 | Projects > Remove project | | stop admingui from showing the selected project |
 | Projects > Reload | Ctrl+R | read projects and tasks again after you changed files |

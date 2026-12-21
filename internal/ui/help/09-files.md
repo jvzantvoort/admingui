@@ -18,6 +18,9 @@ projects:                    # projects with an environment file or elsewhere
   - name: billing
     environment_file: ~/work/billing/admingui.env
     configuration_file: ""   # optional: settings.cfg in another place
+sources:                     # Copier sources used by Projects > Add task…
+  - name: bash
+    url: gh:jvzantvoort/admingui-task-bash
 ui:
   theme: system              # system, light or dark
   log_max_lines: 50000       # log lines kept in view
