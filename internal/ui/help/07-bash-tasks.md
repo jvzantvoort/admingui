@@ -63,8 +63,10 @@ Every run gets the library for its admingui version as `$ADMINGUI_LIB`:
 | `run_stage ID NAME COMMAND [ARG]...` | runs a command as a stage: SUCCESS or FAILED by its exit status |
 | `die MESSAGE [STATUS]` | a FATAL record, fail the current stage, exit (default status 1) |
 
-The library is safe under `set -euo pipefail`. Calls in a subshell, such as `( … )` or one
-side of a pipeline, do not change the status of the parent shell.
+The functions run the `aglog` command, which admingui installs next to itself and
+passes as `$ADMINGUI_AGLOG`. The status lives in `status.json`, so calls in a subshell,
+such as `( … )` or one side of a pipeline, count like any other. The library is safe
+under `set -euo pipefail`.
 
 ## Handling Stop
 
@@ -88,6 +90,7 @@ Besides the parameters, the project's variables and the environment file, a task
 | `ADMINGUI_ARTIFACT_DIR` | where to put files for the user |
 | `ADMINGUI_LOG_FILE`, `ADMINGUI_STATUS_FILE` | where log records and the status go |
 | `ADMINGUI_LIB` | the bash helper library |
+| `ADMINGUI_AGLOG` | the `aglog` command, for logging and status from any language |
 | `ADMINGUI_STAGES` | the stage IDs declared in task.yaml |
 
 ## Trying a script by hand
@@ -103,6 +106,9 @@ DATABASE=billing DRY_RUN=true ./run.sh
 
 ## Other languages
 
-Any language works: write one JSON object per line to `$ADMINGUI_LOG_FILE`, and the whole
-status to `$ADMINGUI_STATUS_FILE`. Output from most JSON logging libraries is understood
-as it is. **Help > Task contract** describes both formats.
+Any language works. Run `$ADMINGUI_AGLOG` for log records and status, for example
+`"$ADMINGUI_AGLOG" info -- "Fetched invoices" count=1243` or
+`"$ADMINGUI_AGLOG" stage start fetch "Fetch data"` (`aglog help` lists the commands). Or
+write one JSON object per line to `$ADMINGUI_LOG_FILE`, and the whole status to
+`$ADMINGUI_STATUS_FILE`; output from most JSON logging libraries is understood as it is.
+**Help > Task contract** describes both formats.

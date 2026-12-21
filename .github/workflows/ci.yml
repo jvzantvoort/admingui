@@ -82,7 +82,7 @@ jobs:
           go-version-file: go.mod
       - name: Check the build dependencies, test, build X11 and Wayland
         run: make deps-check test-race build build-wayland
-      - run: ./build/admingui version
+      - run: ./build/admingui version && ./build/aglog version
 
   vulnerabilities:
     runs-on: ubuntu-24.04

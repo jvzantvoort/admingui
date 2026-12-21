@@ -401,6 +401,7 @@ The variables admingui provides:
 | `ADMINGUI_STATUS_FILE`       | `<run dir>/status.json` |
 | `ADMINGUI_ARTIFACT_DIR`      | per-run artifact dir (§7.3) |
 | `ADMINGUI_LIB`               | `<run dir>/admingui.sh`: the helper library (§8.3) |
+| `ADMINGUI_AGLOG`             | the `aglog` command (§8.3), found next to `admingui` or on `PATH`; empty if none |
 | `ADMINGUI_STAGES`            | the stage IDs declared in `task.yaml`, space-separated |
 | `TRACEPARENT`                | W3C trace context: `00-<run uuid hex>-<root span>-01` |
 | `OTEL_SERVICE_NAME`          | `<project>/<task>` |
@@ -547,22 +548,34 @@ late with an early time is not moved back into earlier output.
 
 ### 8.3 Helpers
 
-The build ships `lib/admingui.sh` (§11) with `log_trace` … `log_fatal MESSAGE
-[KEY=VALUE]...`, `stage_start`, `stage_end`, `stage_skip`, `stage_message`,
-`stage_progress`, `set_message`, `set_progress`, `run_stage` and `die`, so that shell
-tasks never hand-craft JSON. The reference is in `TASK_CONTRACT.md` §8.
+The build ships the `aglog` command and `lib/admingui.sh` (§11). `aglog` writes log
+records and updates `status.json` for a task in any language; the library wraps it as
+`log_trace` … `log_fatal MESSAGE [KEY=VALUE]...`, `stage_start`, `stage_end`,
+`stage_skip`, `stage_message`, `stage_progress`, `set_message`, `set_progress`,
+`run_stage` and `die`, so that shell tasks never hand-craft JSON. The reference is in
+`TASK_CONTRACT.md` §8.
 
 **Decision:** every run gets the library of the admingui that started it, written to
 `<run dir>/admingui.sh` (about 8 KB) and passed as `$ADMINGUI_LIB`. Tasks then never
 depend on an installed copy or its version, and a binary run from the build directory
 works the same as an installed one. The installed copy is for trying scripts by hand.
 
-The library keeps the stage states in shell variables and rewrites the whole
-`status.json` atomically on every change. It starts the stages in `$ADMINGUI_STAGES` as
+**Decision:** `status.json` is the only status state. Each `aglog` status command takes
+an `flock` on the run directory, reads the file, changes it, writes a temporary file and
+renames it into place. Unlike state in shell variables, this lets subshells, background
+jobs and helper processes of one task all update the same status, and fields a task's
+own schema adds survive. A new file starts with the stages in `$ADMINGUI_STAGES` as
 PENDING, so that the file's stage list, which is authoritative once it exists, still
-shows the stages that have not started. Times come from `$EPOCHREALTIME` and the
-`printf %(…)T` builtin, so logging forks no processes. Outside admingui the log
-functions print to stderr and the status functions do nothing.
+shows the stages that have not started. Log records are tagged with the stage started
+last that is still RUNNING. The cost is one short process per call (a few
+milliseconds), acceptable for task scripts. `aglog` is built without cgo, so it starts
+fast and has no library dependencies.
+
+The runner looks for `aglog` next to its own executable (where `make install` and the
+packages put it), then on `PATH`, and passes it as `$ADMINGUI_AGLOG`. Without it the
+library prints log lines to stderr, which still reach the run's log as console output,
+and keeps no status. Outside admingui the log functions print to stderr and the status
+functions do nothing.
 
 ### 8.4 Console capture
 
@@ -687,7 +700,7 @@ share/admingui/
 │   ├── status.schema.json        # status.json (base, $ref target)
 │   └── run.schema.json           # run.json (read-only for tasks)
 ├── lib/
-│   └── admingui.sh               # bash helpers: log_*, stage_*, set_progress
+│   └── admingui.sh               # bash helpers: log_*, stage_*, set_progress (wrap aglog)
 ├── examples/
 │   └── hello/                    # sample project: greet (stages, artifacts), countdown
 └── TASK_CONTRACT.md              # env vars, file formats, exit-code semantics
@@ -720,6 +733,8 @@ schemas. The library is checked with shellcheck when that is installed.
 cmd/admingui/            main: GUI (default) and subcommands
                          run | cancel | logs | history | reindex | prune | supervise |
                          validate | schema | init-task | init-example | lib | contract
+cmd/aglog/               main: the aglog command for tasks (no cgo)
+internal/aglog/          aglog: log records and locked read-modify-write of status.json
 internal/xdg/            XDG path resolution
 internal/config/         global config.yaml + project discovery (Viper); edits entries
 internal/copier/             runs the configured Copier executable and standardized answers

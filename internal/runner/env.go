@@ -38,6 +38,7 @@ type runEnv struct {
 	task    *task.Task
 	params  []params.Value
 	secrets secrets.Store
+	aglog   string // the aglog executable, or ""
 }
 
 // traceParent builds a W3C traceparent with the run ID as trace ID and a random root span.
@@ -92,6 +93,7 @@ func (r runEnv) environ(base []string) ([]string, error) {
 		{"ADMINGUI_STATUS_FILE", r.dir + "/" + StatusFile},
 		{"ADMINGUI_ARTIFACT_DIR", r.artDir},
 		{"ADMINGUI_LIB", r.dir + "/" + LibFile},
+		{"ADMINGUI_AGLOG", r.aglog},
 		{"ADMINGUI_STAGES", stageIDs(r.task)},
 		{"TRACEPARENT", tp},
 		{"OTEL_SERVICE_NAME", r.proj.Name + "/" + r.task.ID},
